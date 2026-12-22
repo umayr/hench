@@ -1,0 +1,106 @@
+# hench
+
+`hench` runs headless coding agents in the background, with a pane to watch each. It is one program: it needs only the agents you use.
+
+```sh
+hench start parser --model haiku --light --worktree --cwd ~/Code/app < brief.md
+hench status parser
+hench wait parser --for 30m
+hench report parser
+echo 'The empty-input test is missing. Add it.' | hench resume parser
+```
+
+`hench --help` lists the commands and `hench skill` prints the guide for agents.
+
+## Install
+
+It needs Go 1.27 or newer to build, and runs on macOS and Linux:
+
+```sh
+git clone https://github.com/umayr/hench && cd hench
+go build -trimpath -ldflags '-s -w' -o ~/.local/bin/hench .
+```
+
+## Agents
+
+| Agent    | How it runs                  | Who checks its commands            | `--schema`                      |
+| -------- | ---------------------------- | ---------------------------------- | ------------------------------- |
+| `claude` | `claude -p`                  | Claude's auto permission mode      | Claude's own                    |
+| `pi`     | `pi -p --mode json`          | **no one**                         | asked for, and the JSON checked |
+| others   | over ACP, from your settings | the agent; what it asks is refused | asked for, and the JSON checked |
+
+`--light` leaves out your hooks, plugins, skills and MCP servers (Claude and Pi). For Claude it keeps your permission rules, sandbox and environment settings, your own `CLAUDE.md` (but not files it imports) and `rules/`, and only the tools for files, commands and web search. Every Claude worker is given the `AGENTS.md` files from the top of the repository down to its folder, which Claude doesn't read itself.
+
+`--worktree` gives the worker a git worktree and branch by its name. `hench rm` removes them, unless that would lose changes, commits or, without `--ignored`, files that git ignores.
+
+A worker that can't go on without an answer ends its turn with a line that starts with `QUESTION:`. `hench wait` prints the question and exits with 3, and `hench resume` answers it. Each worker is told this with its first brief, except those with a `--schema`.
+
+`hench wait a b --any` returns when the first ends. `hench status` sums up what a worker is doing, and the report's footer the tokens its turn used.
+
+## Settings
+
+`~/.config/hench/config.toml` (or under `$XDG_CONFIG_HOME`). `hench config` prints every setting with what it's for. Only this file is read, never one from a project, since a repository could otherwise choose what runs on your machine.
+
+```toml
+agent = "claude"
+keep_logs = "14d" # Deletes workers that ended before that, except those with a worktree. Kept for good unless set.
+worktrees = ".worktree" # Where --worktree puts them, from the top of the repository
+on_finish = 'say "$HENCH_NAME $HENCH_STATE"'
+
+[pane]
+open = "auto" # Rex, Herdr or tmux; "" for none
+tmux = "tmux split-window -v -d {view}"
+
+[agents.claude]
+model = "haiku"
+tools = ["Bash", "Read", "Edit"] # Its only built-in tools, instead of hench's choice
+
+[agents.claude-acp] # Any ACP agent, by the command that starts it
+acp = "claude-agent-acp"
+app = "claude-code" # What Rex picks the icon by, when the name above isn't one it knows
+model = "haiku"
+options = { mode = "auto" } # The agent's own session options
+allow = false # Grant what it asks permission for
+background_limit = "1h" # End a turn that goes on only for something it left running
+
+[view]
+running = "#bd93f9"
+spinner_ms = 80
+```
+
+A view gives its terminal a title, such as `parser · haiku`, and says what the worker is doing, how its turn ended and the first line of its report. Rex shows these in its lists, with the icon of the agent, and marks a worker that needs an answer as blocked until it gets one. Other terminals ignore what they don't know.
+
+After Rex restarts, it can bring the views back too, once you trust `hench` in its `init.lua`. A view you closed stays closed.
+
+```lua
+rex.set("resume.trust.hench", { command = { "hench", "attach", rex.match.name } })
+```
+
+## How it works
+
+Each start or resume is a turn, run by a `hench _run` process of its own. Panes and commands only read the files it writes, so closing a pane doesn't touch the worker. There is no daemon.
+
+They are in `~/.local/state/hench/NAME` (or under `$XDG_STATE_HOME`), numbered by turn:
+
+- `log-N.jsonl`: what happened, as [ACP](https://agentclientprotocol.com) version 2 `session/update` notifications, whichever agent ran
+- `raw-N.jsonl` and `errors-N.txt`: the agent's own output
+- `brief-N.md` and `result-N.json`: what it was asked, and how it ended (`brief-N.md.sent` is the brief with what hench adds)
+
+A turn is over when the agent exits. An ACP agent stays, so its turn is over once it has been idle for three seconds with nothing left in the background. An agent that has only ACP version 1 can't say what is in the background, so a command it leaves there is cut off; hench notes that in the log.
+
+Waiting and watching start no programs: macOS checks each one that starts, and a few panes polling with `ps` once slowed a whole Mac.
+
+## What it costs
+
+Measured with four workers and four open views on a turn of 300 calls:
+
+- A view uses about 0.5% of a core while the worker runs and none after, and 17 MB. The process that runs the worker uses almost none, and 8 to 16 MB.
+- The first request of a Claude worker, in the repository measured, is about 26,000 tokens, or 15,000 with `--light`. Tools a worker has no use for are left out, since each request describes all of them, and what differs between folders comes after the part that is cached, so workers share it.
+
+## Tests
+
+`go test ./...` runs hench itself against fake agents. `-short` skips the one that takes as long as an agent is given to stop.
+
+## Licence
+
+[MIT](LICENSE)

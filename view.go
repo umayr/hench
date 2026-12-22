@@ -1,0 +1,358 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/term"
+)
+
+// tail reads the whole lines added to a file since the last call.
+type tail struct {
+	path string
+	file *os.File
+	rest []byte
+}
+
+// each calls line for every whole line added since the last time, and says whether
+// there was one. The line is only good until it returns.
+func (t *tail) each(line func([]byte)) bool {
+	if t.file == nil {
+		file, err := os.Open(t.path)
+		if err != nil {
+			return false
+		}
+		t.file = file
+	}
+	found := false
+	buffer := make([]byte, 32<<10)
+	for {
+		n, _ := t.file.Read(buffer)
+		if n == 0 {
+			return found
+		}
+		data := buffer[:n]
+		for {
+			first, more, ended := bytes.Cut(data, []byte("\n"))
+			if !ended {
+				t.rest = append(t.rest, data...)
+				break
+			}
+			if len(t.rest) > 0 {
+				first = append(t.rest, first...)
+				t.rest = nil
+			}
+			line(first)
+			found, data = true, more
+		}
+	}
+}
+
+// follower reads a turn's log into a transcript as they grow.
+type follower struct {
+	worker     *worker
+	turn       int
+	transcript transcript
+	log        tail
+	ended      bool
+	result     result
+}
+
+// newFollower follows a turn, after the ones since first, which are over.
+func newFollower(w *worker, first, turn int) *follower {
+	f := &follower{worker: w, turn: turn, log: tail{path: w.files(turn).log}}
+	for n := first; n <= turn; n++ {
+		if n > first {
+			message, _ := os.ReadFile(w.files(n).brief)
+			f.transcript.nextTurn(n, string(message))
+		}
+		if n < turn {
+			log := tail{path: w.files(n).log}
+			log.each(f.transcript.addLine)
+			_ = log.file.Close()
+		}
+	}
+	return f
+}
+
+// poll reads what's new. It reports whether anything changed.
+func (f *follower) poll() (bool, error) {
+	if f.ended {
+		return false, nil
+	}
+	// Asked first, so that everything written before the end is read below.
+	r, err := f.worker.status(f.turn)
+	if err != nil {
+		return false, err
+	}
+	changed := f.log.each(f.transcript.addLine)
+	if r.State != "running" {
+		f.ended, f.result = true, r
+		f.transcript.end()
+	}
+	return f.ended || changed, nil
+}
+
+// view shows a turn in this terminal until it's over and closed, or closed earlier.
+// Without a terminal it waits for the end and prints the turn.
+func view(w *worker, first, turn int, c *config) error {
+	f := newFollower(w, first, turn)
+	title := header(w, turn)
+	l := c.View.looks()
+	columns := 80
+	if term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd()) {
+		m := &model{
+			follower: f, screen: newScreen(&f.transcript, l, w.Cwd, title),
+			spin: time.Duration(c.View.SpinnerMS) * time.Millisecond, program: ownName(), app: c.app(w.Agent),
+		}
+		// Ctrl+C is a key here, and closing the pane must not wait for anything.
+		if _, err := tea.NewProgram(m).Run(); err != nil && !errors.Is(err, tea.ErrInterrupted) {
+			return err
+		}
+		if m.err != nil {
+			return m.err
+		}
+		columns, _, _ = term.GetSize(os.Stdout.Fd())
+	} else {
+		for !f.ended {
+			if _, err := f.poll(); err != nil {
+				return err
+			}
+			if !f.ended {
+				time.Sleep(pollEvery)
+			}
+		}
+	}
+	// Leaves the transcript, with the calls opened there, in the scrollback.
+	fmt.Println(title + "\n")
+	for _, r := range layout(f.transcript.items, painter{l, w.Cwd, columns}.rows) {
+		fmt.Println(l.paint(r, 0))
+	}
+	if f.ended {
+		fmt.Println("\n" + footer(f.result))
+	} else {
+		fmt.Printf("\n%s is still running. Watch it again with: hench attach %[1]s\n", w.Name)
+	}
+	return nil
+}
+
+// How often files are looked at while waiting. Each look is a few system calls.
+const pollEvery = 250 * time.Millisecond
+
+type (
+	pollMsg struct{}
+	spinMsg struct{}
+	goneMsg struct{}
+)
+
+// How often a view of a turn that ended looks whether its worker was deleted.
+const goneEvery = 3 * time.Second
+
+// model is the pane as a Bubble Tea program.
+type model struct {
+	follower *follower
+	screen   *screen
+	spin     time.Duration
+	frame    int
+	stopping bool
+	closing  bool
+	program  string // What brings the view back.
+	app      string // What the terminal is told is running.
+	err      error
+	// What's drawn, until something changes.
+	drawn *tea.View
+}
+
+// loaders is the loaders' next frame. Bubble Tea turns it into text as it writes it, so
+// it's for the screen as last drawn.
+type loaders struct{ *model }
+
+func (l loaders) String() string { return l.screen.turn(l.frame) }
+
+func after(d time.Duration, msg tea.Msg) tea.Cmd {
+	return tea.Tick(d, func(time.Time) tea.Msg { return msg })
+}
+
+func (m *model) Init() tea.Cmd {
+	return func() tea.Msg { return pollMsg{} }
+}
+
+func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg.(type) {
+	case tea.WindowSizeMsg, tea.MouseClickMsg, tea.MouseReleaseMsg, tea.MouseWheelMsg, tea.KeyPressMsg:
+		m.drawn = nil
+	}
+	switch msg := msg.(type) {
+	case pollMsg:
+		if m.frame == 0 && !m.follower.ended {
+			m.frame = 1
+			return m, tea.Batch(m.poll(), after(m.spin, spinMsg{}))
+		}
+		return m, m.poll()
+	case goneMsg:
+		if !isFile(m.follower.worker.files(m.follower.turn).log) {
+			return m.close() // Its transcript stays in the scrollback.
+		}
+		if m.screen.state == asking {
+			m.end()
+		}
+		return m, after(goneEvery, goneMsg{})
+	case spinMsg:
+		if m.follower.ended {
+			return m, nil
+		}
+		m.frame++
+		return m, tea.Batch(tea.Raw(loaders{m}), after(m.spin, spinMsg{}))
+	case tea.WindowSizeMsg:
+		m.screen.columns, m.screen.rows = msg.Width, msg.Height
+	case tea.MouseClickMsg:
+		if msg.Button == tea.MouseLeft {
+			m.screen.press(msg.Y)
+		}
+	case tea.MouseReleaseMsg:
+		if msg.Button == tea.MouseLeft {
+			m.screen.release(msg.Y)
+		}
+	case tea.MouseWheelMsg:
+		if msg.Button == tea.MouseWheelUp {
+			m.screen.scrollBy(-wheelRows)
+		} else if msg.Button == tea.MouseWheelDown {
+			m.screen.scrollBy(wheelRows)
+		}
+	case tea.KeyPressMsg:
+		switch key := msg.String(); key {
+		case "q":
+			return m.close()
+		case "ctrl+c":
+			if m.follower.ended {
+				return m.close()
+			}
+			if !m.stopping {
+				m.stopping = true
+				w := *m.follower.worker
+				w.Turn = m.follower.turn
+				return m, func() tea.Msg { _, _ = w.interrupt(); return nil }
+			}
+		default:
+			m.screen.key(key)
+		}
+	}
+	return m, nil
+}
+
+// poll reads the files, and comes back in a moment unless the turn is over.
+func (m *model) poll() tea.Cmd {
+	var changed bool
+	if changed, m.err = m.follower.poll(); m.err != nil {
+		return tea.Quit
+	}
+	if changed {
+		m.drawn = nil
+	}
+	if !m.follower.ended {
+		return after(pollEvery, pollMsg{})
+	}
+	m.end()
+	return after(goneEvery, goneMsg{})
+}
+
+// end shows how the turn ended. A question that was answered since no longer waits.
+func (m *model) end() {
+	r := m.follower.result
+	m.screen.status = footer(r)
+	switch {
+	case r.State == "asking" && m.follower.worker.answered(m.follower.turn):
+		m.screen.status, m.screen.state, m.drawn = bold(green("✓ answered")), succeeded, nil
+	case r.State == "asking":
+		m.screen.state = asking
+	case r.OK:
+		m.screen.state = succeeded
+	case r.State == "stopped":
+		m.screen.state = stopped
+	default:
+		m.screen.state = failed
+	}
+}
+
+// ownName is how to run hench again: by its name when that finds this program, as Rex's
+// rules on what may come back expect, or else by its path.
+func ownName() string {
+	self, err := os.Executable()
+	if err != nil {
+		return "hench"
+	}
+	found, _ := exec.LookPath("hench")
+	one, _ := os.Stat(self)
+	if other, err := os.Stat(found); err == nil && os.SameFile(one, other) {
+		return "hench"
+	}
+	return self
+}
+
+// close ends the view for good, so a terminal that restarts doesn't bring it back.
+func (m *model) close() (tea.Model, tea.Cmd) {
+	m.closing, m.drawn = true, nil
+	return m, tea.Quit
+}
+
+// message is one line on what the worker is doing, or how its turn ended.
+func (m *model) message() string {
+	r, t := m.follower.result, &m.follower.transcript
+	switch {
+	case !m.follower.ended:
+		if call := t.current(); call != nil {
+			return m.screen.painter().step(call)
+		}
+	case r.State == "stopped":
+		return "stopped"
+	case r.State == "asking" && m.screen.state == succeeded:
+		return "Answered"
+	case r.State == "asking":
+		return oneLine(ansi.Strip(inline(r.Question)), 160)
+	case !r.OK:
+		return oneLine(r.Reason, 160)
+	}
+	for line := range strings.Lines(t.lastMessage()) {
+		if text := oneLine(ansi.Strip(inline(strings.TrimLeft(line, "# "))), 160); text != "" {
+			return text
+		}
+	}
+	if !m.follower.ended {
+		return "Thinking"
+	}
+	return ""
+}
+
+func (m *model) View() tea.View {
+	if m.drawn != nil {
+		return *m.drawn
+	}
+	v := tea.NewView(strings.Join(m.screen.draw(m.frame), "\n"))
+	v.AltScreen = true
+	v.MouseMode = tea.MouseModeCellMotion
+	// Rex lists its programs by these, on the phone too.
+	v.WindowTitle = windowTitle(m.follower.worker)
+	v.ProgramStatus = &tea.ProgramStatus{App: m.app, State: tea.ProgramStateWorking, Message: m.message()}
+	if !m.closing {
+		v.ProgramResume = &tea.ProgramResume{Args: []string{m.program, "attach", m.follower.worker.Name}}
+	}
+	switch m.screen.state {
+	case succeeded:
+		v.ProgramStatus.State = tea.ProgramStateDone
+	case asking:
+		v.ProgramStatus.State, v.ProgramStatus.Kind = tea.ProgramStateBlocked, tea.ProgramStatusKindQuestion
+	case failed:
+		v.ProgramStatus.State = tea.ProgramStateError
+	case stopped:
+		v.ProgramStatus.State = tea.ProgramStateIdle
+	}
+	m.drawn = &v
+	return v
+}

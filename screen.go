@@ -1,0 +1,301 @@
+package main
+
+import (
+	"fmt"
+	"math"
+	"strings"
+
+	"github.com/charmbracelet/x/ansi"
+)
+
+const wheelRows = 3
+
+var spinner = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+
+var help = [][2]string{
+	{"click, Enter", "open or close"},
+	{"↑ ↓", "select"},
+	{"wheel, PgUp PgDn", "scroll"},
+	{"g  G", "top, bottom"},
+	{"Shift+drag", "select text"},
+	{"Ctrl+C", "stop the worker"},
+	{"q", "close the view"},
+}
+
+// screen is what's shown: which rows, which call is selected, and whether the view
+// follows new output. It knows nothing of the terminal, so tests can drive it.
+type screen struct {
+	looks         looks
+	cwd, title    string
+	transcript    *transcript
+	columns, rows int
+
+	top      int
+	follow   bool
+	selected *item
+	pressed  int
+	status   string
+	state    state
+	help     bool
+	cache    map[*item]cached
+	loaders  []loader
+}
+
+// loader is where the last drawing has one, and the state of its row.
+type loader struct {
+	x, y  int
+	state state
+}
+
+type cached struct {
+	key  string
+	rows []row
+}
+
+func newScreen(t *transcript, l looks, cwd, title string) *screen {
+	return &screen{
+		looks: l, cwd: cwd, title: title, transcript: t, columns: 80, rows: 24, follow: true, pressed: -1,
+		status: l[running].paint("● running"), state: running, cache: map[*item]cached{},
+	}
+}
+
+func (s *screen) painter() painter { return painter{s.looks, s.cwd, s.columns} }
+
+// layout is all rows. A long transcript is redrawn often but few of its items
+// change, so each item's rows are kept until something in it does.
+func (s *screen) layout() []row {
+	p := s.painter()
+	return layout(s.transcript.items, func(i *item) []row {
+		var key strings.Builder
+		fmt.Fprint(&key, s.columns, i.active, len(i.text))
+		for n := -1; n < len(i.calls); n++ {
+			each := i
+			if n >= 0 {
+				each = i.calls[n]
+			}
+			fmt.Fprint(&key, " ", each.open, each.state(), len(each.result()), len(each.title), len(each.input), each.answered)
+		}
+		hit, found := s.cache[i]
+		if !found || hit.key != key.String() {
+			hit = cached{key.String(), p.rows(i)}
+			s.cache[i] = hit
+		}
+		return hit.rows
+	})
+}
+
+// The footer is padded and set apart like a step, unless the pane is short.
+func (s *screen) roomy() bool { return s.rows >= 15 }
+
+// The help opens below the footer; a short pane shows what fits of it.
+func (s *screen) helpRows() int {
+	if !s.help {
+		return 0
+	}
+	return max(0, min(len(help)+2, s.rows-8))
+}
+
+// On the bottom edge the footer needs no row below its text: Rex stretches the last
+// row's background into its own margin, which pads it.
+func (s *screen) footRows() int {
+	if !s.roomy() {
+		return 1
+	}
+	if s.helpRows() > 0 {
+		return 4
+	}
+	return 3
+}
+
+func (s *screen) height() int { return max(1, s.rows-1-s.footRows()-s.helpRows()) }
+
+func (s *screen) scrollTo(next, count int) {
+	last := max(0, count-s.height())
+	s.top = max(0, min(next, last))
+	s.follow = s.top == last
+}
+
+func (s *screen) scrollBy(rows int) {
+	count := len(s.layout())
+	s.settle(count)
+	s.scrollTo(s.top+rows, count)
+}
+
+// settle moves to the end when following.
+func (s *screen) settle(count int) {
+	if s.follow {
+		s.scrollTo(math.MaxInt, count)
+	}
+}
+
+func (s *screen) toggle(i *item) {
+	if i == nil || i.isMessage() {
+		return
+	}
+	s.settle(len(s.layout()))
+	i.open = !i.open
+	s.selected = i
+	all := s.layout()
+	at := 0
+	for all[at].item != i {
+		at++
+	}
+	// Keep the clicked line still, unless closing left it above the screen.
+	s.scrollTo(min(s.top, at), len(all))
+	if i.open {
+		s.follow = false
+	}
+}
+
+func (s *screen) selectBy(step int) {
+	all := s.layout()
+	var lines []int
+	at := -1
+	for n, r := range all {
+		if r.first {
+			if r.item == s.selected {
+				at = len(lines)
+			}
+			lines = append(lines, n)
+		}
+	}
+	if len(lines) == 0 {
+		return
+	}
+	if at < 0 {
+		at = len(lines) - 1
+	} else {
+		at = max(0, min(len(lines)-1, at+step))
+	}
+	line := lines[at]
+	s.selected = all[line].item
+	s.settle(len(all))
+	if line <= s.top {
+		s.scrollTo(line-1, len(all))
+	} else if line >= s.top+s.height()-1 {
+		s.scrollTo(line-s.height()+2, len(all))
+	}
+}
+
+func (s *screen) press(y int) { s.pressed = y }
+
+// release opens what was clicked. A drag, the title and the footer open nothing.
+func (s *screen) release(y int) {
+	if y != s.pressed || y < 1 || y > s.height() {
+		return
+	}
+	all := s.layout()
+	s.settle(len(all))
+	if at := s.top + y - 1; at < len(all) {
+		s.toggle(all[at].item)
+	}
+}
+
+func (s *screen) key(name string) {
+	switch name {
+	case "?":
+		s.help = !s.help
+	case "esc":
+		s.help = false
+	case "up", "k":
+		s.selectBy(-1)
+	case "down", "j":
+		s.selectBy(1)
+	case "enter", "space":
+		s.toggle(s.selected)
+	case "pgup":
+		s.scrollBy(-s.height())
+	case "pgdown":
+		s.scrollBy(s.height())
+	case "g", "home":
+		s.scrollTo(0, len(s.layout()))
+	case "G", "end":
+		s.scrollTo(math.MaxInt, len(s.layout()))
+	}
+}
+
+// spin swaps the mark of a running row at y, and only the mark, for a frame of the
+// loader.
+func (s *screen) spin(text string, frame, y int) string {
+	mark := "\x1b[" + s.looks[running].fore + "m●"
+	before, after, found := strings.Cut(text, mark)
+	if !found || strings.TrimSpace(before) != "" {
+		return text
+	}
+	at := loader{len(before), y, s.state}
+	if y > 0 && y <= s.height() {
+		at.state = running
+	}
+	s.loaders = append(s.loaders, at)
+	return before + strings.TrimSuffix(mark, "●") + spinner[frame%len(spinner)] + after
+}
+
+// turn moves the loaders on to frame without drawing anything else. Drawing the whole
+// screen for each frame costs ten times as much.
+func (s *screen) turn(frame int) string {
+	var out strings.Builder
+	for _, l := range s.loaders {
+		glyph := row{text: s.looks[running].paint(spinner[frame%len(spinner)]), state: l.state}
+		out.WriteString(ansi.SaveCursor + ansi.CursorPosition(l.x+1, l.y+1) + s.looks.paint(glyph, 1) + ansi.RestoreCursor)
+	}
+	return out.String()
+}
+
+// draw is the screen's lines, with the loaders at frame.
+func (s *screen) draw(frame int) []string {
+	all := s.layout()
+	s.loaders = s.loaders[:0]
+	if s.follow {
+		s.settle(len(all))
+	} else {
+		s.top = min(s.top, max(0, len(all)-1))
+	}
+	lines := []string{ansi.Truncate(s.title, s.columns, "")}
+	for n := range s.height() {
+		if s.top+n >= len(all) {
+			lines = append(lines, "")
+			continue
+		}
+		r := all[s.top+n]
+		if r.state == running {
+			r.text = s.spin(r.text, frame, n+1)
+		}
+		if r.first && r.item == s.selected {
+			r.text = bold("› ") + strings.TrimPrefix(r.text, "  ")
+		}
+		lines = append(lines, s.looks.paint(r, s.columns))
+	}
+	lines = append(lines, s.footer(frame, len(all)-s.top-s.height())...)
+	if rows := s.helpRows(); rows > 0 {
+		text := []string{""}
+		for _, line := range help {
+			text = append(text, "  "+bold(line[0]+strings.Repeat(" ", 18-ansi.StringWidth(line[0])))+dim(line[1]))
+		}
+		lines = append(lines, append(text, "")[:rows]...)
+	}
+	return lines
+}
+
+func (s *screen) footer(frame, below int) []string {
+	y := s.height() + 1
+	if s.roomy() {
+		y += 2
+	}
+	left := s.spin("  "+s.status, frame, y)
+	if below > 0 {
+		left += dim(fmt.Sprintf(" · ↓ %d more", below))
+	}
+	right := "? help"
+	if s.help {
+		right = "? close help"
+	}
+	if space := s.columns - ansi.StringWidth(left) - len(right) - 2; space > 0 {
+		left += strings.Repeat(" ", space) + dim(right)
+	}
+	pad := s.looks.paint(row{state: s.state}, s.columns)
+	line := s.looks.paint(row{text: ansi.Truncate(left, s.columns, "…"), state: s.state}, s.columns)
+	if !s.roomy() {
+		return []string{line}
+	}
+	return []string{"", pad, line, pad}[:s.footRows()]
+}

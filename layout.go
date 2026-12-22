@@ -1,0 +1,566 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/charmbracelet/x/ansi"
+)
+
+// What a pane shows. A message and the calls after it are one step: closed, one line
+// with the tools and the message; open, the whole message and its calls, with their
+// commands and output. screen.go puts these rows on the screen.
+
+func style(on, off, text string) string { return "\x1b[" + on + "m" + text + "\x1b[" + off + "m" }
+func bold(text string) string           { return style("1", "22", text) }
+func dim(text string) string            { return style("2", "22", text) }
+func red(text string) string            { return style("31", "39", text) }
+func green(text string) string          { return style("32", "39", text) }
+func yellow(text string) string         { return style("33", "39", text) }
+
+var controls = regexp.MustCompile("[\x00-\x09\x0b-\x1f\x7f\u0080-\u009f]")
+
+// clean leaves only text. A worker can quote anything, so no escape sequence or other
+// control character (a carriage return, say) reaches the terminal.
+func clean(text string) string {
+	text = ansi.Strip(strings.ToValidUTF8(text, "\ufffd"))
+	return controls.ReplaceAllString(strings.ReplaceAll(text, "\t", "  "), "")
+}
+
+// chop splits plain text into pieces no wider than width columns.
+func chop(text string, width int) []string {
+	return strings.Split(ansi.Hardwrap(text, max(width, 1), true), "\n")
+}
+
+func cut(text string, width int) string { return ansi.Truncate(text, max(width, 1), "…") }
+
+// wrap breaks text at spaces to fit width, and longer words anywhere.
+func wrap(text string, width int) []string {
+	var lines []string
+	line, used := "", 0
+	for word := range strings.SplitSeq(text, " ") {
+		size := ansi.StringWidth(word)
+		if used > 0 && used+1+size > width {
+			lines = append(lines, line)
+			line, used = "", 0
+		} else if line != "" || used > 0 {
+			line += " "
+			used++
+		}
+		line += word
+		used += size
+		if size > width {
+			pieces := chop(line, width)
+			lines = append(lines, pieces[:len(pieces)-1]...)
+			line = pieces[len(pieces)-1]
+			used = ansi.StringWidth(line)
+		}
+	}
+	return append(lines, line)
+}
+
+var sgr = regexp.MustCompile(`\x1b\[(\d+)m`)
+
+// selfContained closes a style left open by one row there and reopens it on the
+// next, since each row is drawn on its own.
+func selfContained(rows []string) []string {
+	var weight, colour string
+	for i, row := range rows {
+		start := weight + colour
+		for _, code := range sgr.FindAllStringSubmatch(row, -1) {
+			switch code[1] {
+			case "22":
+				weight = ""
+			case "39":
+				colour = ""
+			case "1", "2":
+				weight = code[0]
+			default:
+				colour = code[0]
+			}
+		}
+		rows[i] = start + row
+		if weight+colour != "" {
+			rows[i] += "\x1b[0m"
+		}
+	}
+	return rows
+}
+
+var (
+	codeSpan  = regexp.MustCompile("`([^`]+)`")
+	strong    = regexp.MustCompile(`\*\*(.+?)\*\*`)
+	heading   = regexp.MustCompile(`^#+\s+(.*)`)
+	listStart = regexp.MustCompile(`^(\s*)((?:[-*]|\d+\.)\s+)?(.*)$`)
+)
+
+// inline styles code and bold text. Stars inside code are held aside so that
+// `**/*.go` isn't read as bold.
+func inline(text string) string {
+	const star = "\ue000"
+	text = codeSpan.ReplaceAllStringFunc(text, func(span string) string {
+		return yellow(strings.ReplaceAll(strings.Trim(span, "`"), "*", star))
+	})
+	text = strong.ReplaceAllString(text, bold("$1"))
+	return strings.ReplaceAll(text, star, "*")
+}
+
+func markdown(text string, width int) []string {
+	fenced := false
+	var rows []string
+	for line := range strings.SplitSeq(strings.TrimSpace(clean(text)), "\n") {
+		switch trimmed := strings.TrimSpace(line); {
+		case strings.HasPrefix(trimmed, "```"):
+			fenced = !fenced
+		case fenced:
+			for _, part := range chop(line, width-2) {
+				rows = append(rows, dim("  "+part))
+			}
+		case strings.HasPrefix(trimmed, "|"):
+			rows = append(rows, chop(line, width)...)
+		case heading.MatchString(line):
+			for _, part := range wrap(inline(heading.FindStringSubmatch(line)[1]), width) {
+				rows = append(rows, bold(part))
+			}
+		default:
+			parts := listStart.FindStringSubmatch(line)
+			bullet := parts[2]
+			if strings.HasPrefix(bullet, "-") || strings.HasPrefix(bullet, "*") {
+				bullet = "•" + bullet[1:]
+			}
+			start := parts[1] + bullet
+			hang := strings.Repeat(" ", ansi.StringWidth(start))
+			for i, part := range wrap(inline(parts[3]), width-len(hang)) {
+				if i == 0 {
+					part = start + part
+				} else {
+					part = hang + part
+				}
+				rows = append(rows, part)
+			}
+		}
+	}
+	return selfContained(rows)
+}
+
+// shortTime is a duration to the second, as `1m 30s`.
+func shortTime(d time.Duration) string {
+	seconds := int(d.Round(time.Second).Seconds())
+	if seconds < 60 {
+		return fmt.Sprintf("%ds", seconds)
+	}
+	return fmt.Sprintf("%dm %ds", seconds/60, seconds%60)
+}
+
+// look is how a state shows: its mark, the colour of the mark and name, and the
+// background of its rows.
+type look struct {
+	mark, fore, back string
+}
+
+type looks map[state]look
+
+// The colour a row's background starts from; its own colour tints it.
+var backdrop = [3]int{33, 34, 44}
+
+// The default colours' backgrounds, tuned by eye.
+var backs = map[string][3]int{
+	"#bd93f9": {51, 45, 70}, "#50fa7b": {34, 56, 44}, "#ff5555": {58, 34, 40}, "#ffb86c": {58, 46, 34},
+}
+
+func (v viewConfig) looks() looks {
+	tinted := func(mark, colour string) look {
+		value, _ := strconv.ParseInt(strings.TrimPrefix(colour, "#"), 16, 32)
+		rgb := [3]int{int(value >> 16), int(value >> 8 & 255), int(value & 255)}
+		var back [3]int
+		for i := range rgb {
+			back[i] = backdrop[i] + (rgb[i]-backdrop[i])*12/100
+		}
+		if tuned, found := backs[colour]; found {
+			back = tuned
+		}
+		code := func(c [3]int) string { return fmt.Sprintf("%d;%d;%d", c[0], c[1], c[2]) }
+		return look{mark, "38;2;" + code(rgb), "48;2;" + code(back)}
+	}
+	return looks{
+		running:   tinted("●", v.Running),
+		succeeded: tinted("✓", v.OK),
+		failed:    tinted("✗", v.Failed),
+		mixed:     tinted("!", v.Mixed),
+		asking:    tinted("?", v.Mixed),
+		stopped:   {"■", "2", fmt.Sprintf("48;2;%d;%d;%d", backdrop[0], backdrop[1], backdrop[2])},
+	}
+}
+
+func (l look) paint(text string) string {
+	if l.fore == "2" {
+		return dim(text)
+	}
+	return style(l.fore, "39", text)
+}
+
+// row is one line of the view. A click on it opens item.
+type row struct {
+	text  string
+	item  *item
+	state state
+	first bool // The line of its item that can be selected.
+}
+
+// paint is a row ready to print, on the background of its state if it has one. It
+// fills width columns, or the whole line when width is 0.
+func (l looks) paint(r row, width int) string {
+	if r.state == plain {
+		return r.text
+	}
+	// The background is dark in any theme, so the text on it is always light.
+	const fore = "38;2;248;248;242"
+	base := "\x1b[0;" + fore + ";" + l[r.state].back + "m"
+	text := strings.ReplaceAll(r.text, "\x1b[39m", "\x1b["+fore+"m")
+	text = strings.ReplaceAll(text, "\x1b[0m", base)
+	fill := "\x1b[K"
+	if width > 0 {
+		fill = strings.Repeat(" ", max(0, width-ansi.StringWidth(text)))
+	}
+	return base + text + fill + "\x1b[0m"
+}
+
+// painter turns items into rows for one folder and width.
+type painter struct {
+	looks looks
+	cwd   string
+	width int
+}
+
+func toolName(name string) string {
+	name = clean(name)
+	if rest, found := strings.CutPrefix(name, "mcp__"); found {
+		return strings.Replace(rest, "__", " ", 1)
+	}
+	return name
+}
+
+// short leaves out the worker's folder and the home folder.
+func (p painter) short(text string) string {
+	home, _ := os.UserHomeDir()
+	text = strings.ReplaceAll(clean(text), p.cwd+"/", "")
+	return strings.ReplaceAll(strings.ReplaceAll(text, p.cwd, "."), home, "~")
+}
+
+var (
+	spaces   = regexp.MustCompile(`\s+`)
+	newlines = regexp.MustCompile(`\s*\n\s*`)
+	cdHere   = regexp.MustCompile(`^cd \.\s*(&&|;|\n)\s*`)
+	exitLine = regexp.MustCompile(`^Exit code (\d+)$`)
+)
+
+func (p painter) failure(call *item) string {
+	if call.outlived {
+		return "failed in the background"
+	}
+	var lines []string
+	for line := range strings.SplitSeq(call.result(), "\n") {
+		if strings.TrimSpace(line) != "" {
+			lines = append(lines, strings.TrimSpace(line))
+		}
+	}
+	code := ""
+	if call.terminal != nil && call.terminal.exit != nil && call.terminal.exit.ExitCode != nil {
+		code = strconv.Itoa(*call.terminal.exit.ExitCode)
+	}
+	if len(lines) > 0 {
+		if found := exitLine.FindStringSubmatch(lines[0]); found != nil {
+			code, lines = found[1], lines[1:]
+		}
+	}
+	parts := []string{"failed"}
+	if code != "" {
+		parts = append(parts, "exit "+code)
+	}
+	if len(lines) > 0 {
+		// A failed command's last line usually holds the error; others say it first.
+		why := lines[0]
+		if code != "" {
+			why = lines[len(lines)-1]
+		}
+		parts = append(parts, why)
+	}
+	return p.short(strings.Join(parts, " · "))
+}
+
+// about says what a call does, in one line.
+func (p painter) about(call *item) string {
+	for _, key := range []string{"description", "file_path", "pattern", "query"} {
+		if text := call.inputText(key); text != "" {
+			return spaces.ReplaceAllString(p.short(text), " ")
+		}
+	}
+	if command := call.command(); command != "" {
+		command = cdHere.ReplaceAllString(strings.TrimSpace(p.short(command)), "")
+		return "$ " + spaces.ReplaceAllString(newlines.ReplaceAllString(command, " ↵ "), " ")
+	}
+	if call.title != call.name {
+		return spaces.ReplaceAllString(p.short(call.title), " ")
+	}
+	return ""
+}
+
+func (p painter) callRows(call *item, indent string) []string {
+	name, about, state := toolName(call.name), p.about(call), call.state()
+	colour := dim
+	if state == failed {
+		// Why comes before what, since only one line is certain to show.
+		about = strings.TrimSuffix(p.failure(call)+" · "+about, " · ")
+		colour = red
+	}
+	look := p.looks[state]
+	rest := cut(about, p.width-len(indent)-ansi.StringWidth(name)-3)
+	rows := []string{indent + look.paint(look.mark+" "+name) + " " + colour(rest)}
+	if call.open {
+		rows = append(rows, p.detail(call, indent)...)
+	}
+	return rows
+}
+
+// detail is a call's whole input and output.
+func (p painter) detail(call *item, indent string) []string {
+	var rows []string
+	body := func(text string, colour func(string) string) {
+		for line := range strings.SplitSeq(strings.TrimRight(clean(text), "\n"), "\n") {
+			for _, part := range chop(line, p.width-len(indent)-4) {
+				if colour != nil {
+					part = colour(part)
+				}
+				rows = append(rows, indent+"  "+dim("│")+" "+part)
+			}
+		}
+	}
+	_, isEdit := call.input["old_string"]
+	_, isWrite := call.input["content"]
+	switch {
+	case call.command() != "":
+		body(call.command(), yellow)
+	case isEdit:
+		body(call.inputText("old_string"), red)
+		body(call.inputText("new_string"), green)
+	case isWrite:
+		body(call.inputText("content"), green)
+	case call.before+call.after != "":
+		if call.before != "" {
+			body(call.before, red)
+		}
+		body(call.after, green)
+	case len(call.input) > 0:
+		data, _ := json.MarshalIndent(call.input, "", "  ")
+		body(string(data), yellow)
+	default:
+		body(call.title, yellow)
+	}
+	rows = append(rows, indent+"  "+dim("├─"))
+	output := strings.TrimSpace(call.result())
+	switch {
+	case output != "":
+		body(call.result(), nil)
+	case call.answered:
+		body("(no output)", nil)
+	case call.state() == running:
+		body("(still running)", nil)
+	default:
+		body("(no result)", nil)
+	}
+	return rows
+}
+
+// tally names the tools a step used, as `Bash ×2 + Edit`.
+func tally(calls []*item) string {
+	var names []string
+	count := map[string]int{}
+	for _, call := range calls {
+		name := toolName(call.name)
+		if count[name] == 0 {
+			names = append(names, name)
+		}
+		count[name]++
+	}
+	more := ""
+	if len(names) > 3 {
+		more = fmt.Sprintf(" + %d more", len(names)-2)
+		names = names[:2]
+	}
+	for i, name := range names {
+		if count[name] > 1 {
+			names[i] = fmt.Sprintf("%s ×%d", name, count[name])
+		}
+	}
+	return strings.Join(names, " + ") + more
+}
+
+func (p painter) stepRows(step *item) []row {
+	itsState := step.state()
+	look := p.looks[itsState]
+	// The arrow and the counts tell a step of several calls from a single call.
+	several := len(step.calls) > 1
+	tools := tally(step.calls) + ":"
+	if several && step.open {
+		tools = "▼ " + tools
+	} else if several {
+		tools = "▶ " + tools
+	}
+	start := ansi.StringWidth(tools) + 5
+	limit := p.width - start - 2
+	if step.open {
+		limit = min(limit, 110)
+	}
+	lines := markdown(step.text, max(10, limit))
+	if !step.open && len(lines) > 1 {
+		lines = []string{lines[0] + dim(" …")}
+	}
+	var rows []row
+	add := func(text string) { rows = append(rows, row{text: text, item: step, state: itsState}) }
+	for i, line := range lines {
+		if i == 0 {
+			add("  " + look.paint(look.mark+" "+tools) + " " + line)
+		} else {
+			add(strings.Repeat(" ", start) + line)
+		}
+	}
+	rows[0].first = true
+	const nested = "    "
+	switch {
+	case several && step.open:
+		for _, call := range step.calls {
+			for i, text := range p.callRows(call, nested) {
+				rows = append(rows, row{text, call, call.state(), i == 0})
+			}
+		}
+	case several && itsState == running:
+		// While it runs, the call it's on shows too.
+		now := *step.calls[len(step.calls)-1]
+		for _, call := range step.calls {
+			if call.state() == running {
+				now = *call
+			}
+		}
+		now.open = false
+		add(p.callRows(&now, nested)[0])
+	case !several && step.open:
+		call := step.calls[0]
+		// The tool is named above, so only the file is missing from an edit's detail.
+		_, isEdit := call.input["old_string"]
+		_, isWrite := call.input["content"]
+		if file := call.inputText("file_path"); file != "" && (isEdit || isWrite) {
+			add(nested + dim(cut(p.short(file), p.width-4)))
+		}
+		for _, text := range p.detail(call, "  ") {
+			add(text)
+		}
+	case !several && step.calls[0].state() == failed:
+		add(nested + red(cut(p.failure(step.calls[0]), p.width-4)))
+	}
+	return rows
+}
+
+func (i *item) isMessage() bool { return !i.isCall && len(i.calls) == 0 }
+
+// rows are the lines of one item.
+func (p painter) rows(i *item) []row {
+	p.width = max(30, p.width)
+	// Messages don't fill a wide pane: very long lines are hard to read.
+	if i.isMessage() {
+		var rows []row
+		for _, text := range markdown(i.text, min(p.width-4, 110)) {
+			if text != "" {
+				text = "  " + text
+			}
+			rows = append(rows, row{text: text, item: i})
+		}
+		return rows
+	}
+	// Two columns stay clear on the right, as the marks leave on the left.
+	p.width -= 2
+	if !i.isCall {
+		return p.stepRows(i)
+	}
+	var rows []row
+	for n, text := range p.callRows(i, "  ") {
+		rows = append(rows, row{text, i, i.state(), n == 0})
+	}
+	return rows
+}
+
+// layout is all rows, with a blank one around messages and steps. A step, or a run of
+// calls with no message, also gets a row of its own background above and below.
+func layout(items []*item, rowsOf func(*item) []row) []row {
+	alone := func(at int) bool { return at >= 0 && at < len(items) && items[at].isCall }
+	pad := func(r row) row { return row{item: r.item, state: r.state} }
+	var all []row
+	for at, each := range items {
+		rows := rowsOf(each)
+		if len(rows) == 0 {
+			continue
+		}
+		joinsAbove, joinsBelow := alone(at) && alone(at-1), alone(at) && alone(at+1)
+		if len(all) > 0 && !joinsAbove {
+			all = append(all, row{})
+		}
+		if !joinsAbove && !each.isMessage() {
+			all = append(all, pad(rows[0]))
+		}
+		all = append(all, rows...)
+		if !joinsBelow && !each.isMessage() {
+			all = append(all, pad(rows[len(rows)-1]))
+		}
+	}
+	return all
+}
+
+func header(w *worker, turn int) string {
+	home, _ := os.UserHomeDir()
+	parts := []string{}
+	for _, part := range []string{w.Agent, w.Model, strings.Replace(w.Cwd, home, "~", 1)} {
+		if part != "" {
+			parts = append(parts, part)
+		}
+	}
+	if turn > 1 {
+		parts = append(parts, fmt.Sprintf("turn %d", turn))
+	}
+	return "  " + bold(w.Name) + " " + dim(strings.Join(parts, " · "))
+}
+
+// windowTitle names the worker where many programs are listed, such as Rex's sidebar.
+func windowTitle(w *worker) string {
+	model := w.Model[strings.LastIndexByte(w.Model, '/')+1:]
+	if model == "" {
+		model = w.Agent
+	}
+	return oneLine(w.Name+" · "+model, 80)
+}
+
+// footer says how a turn ended.
+func footer(r result) string {
+	took := ""
+	if r.DurationMS > 0 {
+		took = " in " + shortTime(time.Duration(r.DurationMS)*time.Millisecond)
+	}
+	text := red("✗ failed" + took + ": " + clean(r.Reason))
+	if r.OK {
+		text = green("✓ " + r.Reason + took)
+	} else if r.State == "asking" {
+		text = yellow("? " + r.Reason)
+	} else if r.State == "stopped" {
+		text = "■ stopped" + took
+	}
+	if r.Usage != nil && r.Usage.Input > 0 {
+		text += dim(" · " + r.Usage.String())
+	}
+	if len(r.Denied) > 0 {
+		text += red(fmt.Sprintf(" · %d denied", len(r.Denied)))
+	}
+	return bold(text)
+}
