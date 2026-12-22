@@ -1,3 +1,5 @@
+<img src="icon.svg" width="96" alt="">
+
 # hench
 
 `hench` runs headless coding agents in the background, with a pane to watch each. It is one program: it needs only the agents you use.

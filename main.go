@@ -20,6 +20,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"time"
@@ -29,8 +30,18 @@ import (
 	"github.com/pelletier/go-toml/v2"
 )
 
-// version is set when a release is built.
-var version = "dev"
+// version is set by who builds a release. Go knows it for one that go install fetched.
+var version string
+
+func init() {
+	if version != "" {
+		return
+	}
+	version = "dev"
+	if info, ok := debug.ReadBuildInfo(); ok && strings.HasPrefix(info.Main.Version, "v") {
+		version = strings.TrimPrefix(info.Main.Version, "v")
+	}
+}
 
 //go:embed SKILL.md
 var skill string
