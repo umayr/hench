@@ -53,4 +53,6 @@ A worker that can't go on without something only you know ends its turn with a q
 
 Check the work itself, such as the diff and the tests, not only the report. `report` also names tool calls that were denied. When a turn failed, it prints the path of the log. Next to `log-N.jsonl` are `errors-N.txt`, what the agent wrote on standard error, and `raw-N.jsonl`, its own output.
 
+Remove a worker with `hench rm` as soon as you've accepted its work and won't resume it, within an hour of its end at most. Keep one whose question, failure or unmerged work is still open. Views close by themselves an hour after a turn finished, but workers stay until you remove them.
+
 Leave other people's workers alone: stop or remove only those you started.

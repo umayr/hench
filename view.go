@@ -108,7 +108,14 @@ func view(w *worker, first, turn int, c *config) error {
 	l := c.View.looks()
 	columns := 80
 	if onTerminal() {
-		if err := newModel(f, title, c).run(); err != nil {
+		m := newModel(f, title, c)
+		if c.Pane.CloseAfter != "" {
+			var err error
+			if m.closeAfter, err = parseDuration(c.Pane.CloseAfter); err != nil {
+				return err
+			}
+		}
+		if err := m.run(); err != nil {
 			return err
 		}
 		columns, _, _ = term.GetSize(os.Stdout.Fd())
@@ -158,6 +165,10 @@ type model struct {
 	program  string // What brings the view back.
 	app      string // What the terminal is told is running.
 	err      error
+	// When the view closes by itself: this long after it was last touched. 0 is never.
+	closeAfter time.Duration
+	touched    time.Time // When it opened, its turn ended or someone last used it.
+	gone       bool      // Whether the worker was deleted.
 	// What's drawn, until something changes.
 	drawn *tea.View
 }
@@ -166,7 +177,18 @@ func newModel(f *follower, title string, c *config) *model {
 	return &model{
 		follower: f, screen: newScreen(&f.transcript, c.View.looks(), f.worker.Cwd, title),
 		spin: time.Duration(c.View.SpinnerMS) * time.Millisecond, program: ownName(), app: c.app(f.worker.Agent),
+		touched: now(),
 	}
+}
+
+// now is the time by the clock, which goes on while the machine sleeps.
+func now() time.Time { return time.Now().Round(0) }
+
+// expired says whether the view is to close by itself: nobody used it for a while, and
+// there's nothing left to do about its turn.
+func (m *model) expired() bool {
+	return m.closeAfter > 0 && m.follower.ended && now().Sub(m.touched) >= m.closeAfter &&
+		(m.gone || m.screen.state == succeeded || m.follower.worker.answered(m.follower.turn))
 }
 
 // run shows the turn until it's closed.
@@ -197,6 +219,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg, tea.MouseClickMsg, tea.MouseReleaseMsg, tea.MouseWheelMsg, tea.KeyPressMsg:
 		m.drawn = nil
 	}
+	switch msg.(type) {
+	case tea.MouseClickMsg, tea.MouseWheelMsg, tea.KeyPressMsg:
+		m.touched = now()
+	}
 	switch msg := msg.(type) {
 	case pollMsg:
 		if m.frame == 0 && !m.follower.ended {
@@ -205,9 +231,17 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.poll()
 	case goneMsg:
-		if !isFile(m.follower.worker.files(m.follower.turn).log) {
+		if m.expired() {
+			return m.close()
+		}
+		if !m.gone && !isFile(m.follower.worker.files(m.follower.turn).log) {
 			m.deleted()
-			return m, nil
+		}
+		if m.gone {
+			if m.closeAfter == 0 {
+				return m, nil
+			}
+			return m, after(max(time.Second, m.closeAfter-now().Sub(m.touched)), goneMsg{})
 		}
 		if m.screen.state == asking {
 			m.end()
@@ -272,6 +306,7 @@ func (m *model) poll() tea.Cmd {
 		return after(pollEvery, pollMsg{})
 	}
 	m.end()
+	m.touched = now()
 	return after(goneEvery, goneMsg{})
 }
 
@@ -307,7 +342,7 @@ func (m *model) deleted() {
 		m.screen.state = stopped
 	}
 	m.screen.status += dim(" · deleted")
-	m.closing, m.drawn = true, nil
+	m.closing, m.gone, m.drawn = true, true, nil
 }
 
 // ownName is how to run hench again: by its name when that finds this program, as Rex's

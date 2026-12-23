@@ -534,6 +534,47 @@ func TestViewStaysOnceItsWorkerIsDeleted(t *testing.T) {
 	}
 }
 
+func TestViewClosesOnceItsTurnIsLongOver(t *testing.T) {
+	for _, each := range []struct {
+		state                     string
+		ok, resumed, deleted, end bool
+	}{
+		{state: "finished", ok: true, end: true},
+		{state: "finished", ok: true, deleted: true, end: true},
+		{state: "failed"},
+		{state: "failed", resumed: true, end: true},
+		{state: "failed", deleted: true, end: true},
+		{state: "stopped"},
+		{state: "asking", ok: true},
+		{state: "asking", ok: true, resumed: true, end: true},
+	} {
+		w := &worker{Name: "x", Turn: 1, dir: t.TempDir()}
+		_ = os.WriteFile(w.files(1).log, nil, 0o600)
+		_ = writeJSON(w.files(1).result, result{OK: each.ok, State: each.state})
+		if each.resumed {
+			_ = os.WriteFile(w.files(2).brief, nil, 0o600)
+		}
+		f := newFollower(w, 1, 1)
+		m := &model{follower: f, screen: newScreen(&f.transcript, testLooks, "/", "title"), closeAfter: time.Hour}
+		quits := func(idle time.Duration) bool {
+			m.touched, m.closing = now().Add(-idle), false
+			_, _ = m.Update(goneMsg{})
+			return m.closing && !m.gone || m.gone && m.expired()
+		}
+		m.poll()
+		equal(t, now().Sub(m.touched) < time.Minute, true) // Its end counts as use.
+		if each.deleted {
+			_ = os.RemoveAll(w.dir)
+		}
+		equal(t, quits(59*time.Minute), false)
+		equal(t, quits(61*time.Minute), each.end)
+		m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+		equal(t, m.expired(), false)
+		m.closeAfter = 0
+		equal(t, quits(61*time.Minute), false)
+	}
+}
+
 func TestTitleAndMessageSayWhatTheWorkerDoes(t *testing.T) {
 	w := &worker{Name: "x", Model: "claude-bridge/small", Turn: 1, dir: t.TempDir()}
 	f := newFollower(w, 1, 1)

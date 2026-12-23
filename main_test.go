@@ -1254,7 +1254,8 @@ func TestSettings(t *testing.T) {
 	matches(t, r.ok("", "config"), `(?s)# \S+/config.toml.*agent = 'pi'.*\[agents\.pi\]\nmodel = 'x/y'`)
 	for text, want := range map[string]string{
 		"nope = 1\n": "settings hench doesn't know", "agent = 'x'\n": "x is not one of", "agent = \n": "config.toml",
-		"[view]\nrunning = 'red'\n": "not a colour", "keep_logs = 'x'\n": "not a duration", "[agents.x]\nmodel = 'y'\n": "agents.x needs acp",
+		"[view]\nrunning = 'red'\n": "not a colour", "keep_logs = 'x'\n": "not a duration",
+		"[pane]\nclose_after = 'x'\n": "pane.close_after", "[agents.x]\nmodel = 'y'\n": "agents.x needs acp",
 	} {
 		r.config(text)
 		got := r.run("one", "start", "other")

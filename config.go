@@ -35,6 +35,8 @@ type paneConfig struct {
 	Rex   string `toml:"rex" comment:"Shell commands that open a pane: {view} is what to run in it, {name} the worker and {cwd} its folder."`
 	Herdr string `toml:"herdr"`
 	Tmux  string `toml:"tmux"`
+
+	CloseAfter string `toml:"close_after" comment:"Close a view this long after its turn finished or was followed by another, and nobody touched it.\nOne that failed or waits for an answer stays. Empty closes none."`
 }
 
 type viewConfig struct {
@@ -65,9 +67,11 @@ func defaultConfig() *config {
 		// Each opens beside the lead's pane and leaves the focus there.
 		Pane: paneConfig{
 			Open:  "auto",
-			Rex:   `rex run -b "$REX_BLOCK" --split=right --focus=false --keep-open --json --label {name} --cwd {cwd} -- {view}`,
+			Rex:   `rex run -b "$REX_BLOCK" --split=right --focus=false --json --label {name} --cwd {cwd} -- {view}`,
 			Herdr: `hc run --bg --json --no-notify --parent "$HC_TERMINAL_ID" --cwd {cwd} --label workbench.title={name} -- {view}`,
 			Tmux:  `tmux split-window -h -d -P -F '#{pane_id}' -c {cwd} {view}`,
+
+			CloseAfter: "1h",
 		},
 		View: viewConfig{SpinnerMS: 80, Running: "#bd93f9", OK: "#50fa7b", Failed: "#ff5555", Mixed: "#ffb86c"},
 	}
@@ -105,6 +109,9 @@ func (c *config) check() error {
 	}
 	if _, err := parseDuration(c.History); c.History != "" && err != nil {
 		return fmt.Errorf("%s: history: %w", configFile(), err)
+	}
+	if _, err := parseDuration(c.Pane.CloseAfter); c.Pane.CloseAfter != "" && err != nil {
+		return fmt.Errorf("%s: pane.close_after: %w", configFile(), err)
 	}
 	for _, colour := range []string{c.View.Running, c.View.OK, c.View.Failed, c.View.Mixed} {
 		if !regexp.MustCompile(`^#[0-9a-fA-F]{6}$`).MatchString(colour) {

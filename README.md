@@ -67,6 +67,7 @@ on_finish = 'say "$HENCH_NAME $HENCH_STATE"' # Not when hench's own process was 
 [pane]
 open = "auto" # Rex, Herdr or tmux; "" for none
 tmux = "tmux split-window -v -d {view}"
+close_after = "1h" # Closes a view that long after its turn finished; "" for never
 
 [agents.claude]
 model = "haiku"
@@ -87,7 +88,9 @@ spinner_ms = 80
 
 A view gives its terminal a title, such as `parser · haiku`, and says what the worker is doing, how its turn ended and the first line of its report. Rex shows these in its lists, with the icon of the agent, and marks a worker that needs an answer as blocked until it gets one. Other terminals ignore what they don't know.
 
-After Rex restarts, it can bring the views back too, once you trust `hench` in its `init.lua`. A view you closed stays closed. A view stays open when its worker is deleted, until you press `q`, but it can't come back after that.
+After Rex restarts, it can bring the views back too, once you trust `hench` in its `init.lua`. A view you closed stays closed. A view stays open when its worker is deleted, but it can't come back after that.
+
+A view closes by itself an hour after its turn finished, or after you last clicked, scrolled or typed in it. One whose turn failed, was stopped or waits for an answer stays until its worker is resumed or deleted. `close_after` changes the time. The pane goes with the view, unless your own pane command keeps it, such as with Rex's `--keep-open`. The worker stays: `hench attach` shows it again, and `hench rm` deletes it.
 
 ```lua
 rex.set("resume.trust.hench", { command = { "hench", "attach", rex.match.name } })
