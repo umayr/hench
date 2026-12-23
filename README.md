@@ -4,6 +4,8 @@
 
 `hench` runs headless coding agents in the background, with a pane to watch each. It is one program: it needs only the agents you use.
 
+![The list of workers: one that needs an answer gets a reply and finishes, its changes open in lazygit, and a search finds a line in another's transcript.](demo.gif)
+
 ```sh
 hench start parser --model haiku --light --worktree --cwd ~/Code/app < brief.md
 hench status parser
