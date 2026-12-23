@@ -16,6 +16,21 @@ echo 'The empty-input test is missing. Add it.' | hench resume parser
 
 `hench --help` lists the commands and `hench skill` prints the guide for agents.
 
+## Not a harness
+
+A harness, such as Claude Code or Pi, is the agent: it talks to the model, runs the tools and decides what's allowed. `hench` does none of that. It runs harnesses, and looks after them from the outside, as a process manager does with services.
+
+| The agent                     | `hench`                                                   |
+| ----------------------------- | --------------------------------------------------------- |
+| Talks to the model            | Starts the agent in the background, and stops it          |
+| Reads, edits and runs things  | Gives it a worktree and a time limit                      |
+| Manages its context           | Keeps its transcript and report, in one format for all    |
+| Checks permissions, or not    | Passes on its questions and your replies                  |
+
+So you can change or mix agents and keep the same commands, list and transcripts. It also means that `hench` makes no agent smarter or safer, and that it doesn't plan or split up work: that's for you, or for the agent that starts the workers.
+
+If one session only needs a hand with something short, its agent's own subagents are simpler. `hench` is for work that should outlive the session, run on another agent, or be watched and answered.
+
 ## Install
 
 On macOS or Linux, with Homebrew:

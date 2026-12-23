@@ -7,6 +7,10 @@ description: Run headless coding agents (Claude, Pi or any ACP agent) in the bac
 
 `hench` runs a worker: a coding agent with no one at the keyboard. You write the brief, it works in the background, and you read its report. The user can watch it in a pane.
 
+It only runs agents; it isn't one. It doesn't plan, split up work or check what a worker did: that's yours. What a worker may do is up to its own agent.
+
+Use it for work that needs its own checkout, takes more than a few minutes, should outlive your session or suits another agent. For a short search or question, your own subagents are quicker, if you have them.
+
 ```sh
 hench start parser --worktree --cwd ~/Code/app < brief.md
 hench wait parser --for 30m     # 0 finished, 1 failed, 3 needs an answer, 124 still running
