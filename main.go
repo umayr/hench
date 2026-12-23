@@ -73,6 +73,7 @@ type cli struct {
 	List   listCmd   `cmd:"" help:"List the workers."`
 	Browse browseCmd `cmd:"" help:"Look through the workers and their transcripts. In a terminal, hench alone does this too."`
 	Rm     rmCmd     `cmd:"" help:"Delete workers that aren't running, with their logs and reports."`
+	Heavy  heavyCmd  `cmd:"" help:"Run a command that needs much of the machine, such as a build or tests, once few enough of them run."`
 	Config configCmd `cmd:"" help:"Print the settings, as the file to change them in."`
 	Skill  skillCmd  `cmd:"" help:"Print the guide for agents."`
 
@@ -616,7 +617,7 @@ func hench(args []string) int {
 	}
 	c := defaultConfig()
 	switch command, _, _ := strings.Cut(ctx.Command(), " "); command {
-	case "start", "resume", "attach", "browse", "rm", "config", "_view":
+	case "start", "resume", "attach", "browse", "rm", "config", "heavy", "_view":
 		// Only what needs the settings stops when they're wrong.
 		if c, err = loadConfig(); err != nil {
 			fmt.Fprintf(os.Stderr, "hench: %v\n", err)

@@ -24,6 +24,7 @@ type config struct {
 	KeepLogs  string                 `toml:"keep_logs" comment:"Delete workers that ended longer ago than this, such as \"14d\". Empty keeps all."`
 	History   string                 `toml:"history" comment:"Keep the briefs, transcripts and reports of deleted workers for this long, such as \"30d\". Empty keeps none."`
 	OnFinish  string                 `toml:"on_finish" comment:"A shell command for when a turn ends. It gets HENCH_NAME, HENCH_STATE, HENCH_REASON, HENCH_CWD and HENCH_DIR."`
+	Heavy     int                    `toml:"heavy" comment:"How many commands under \"hench heavy\" run at once, in all sessions together. Workers are told to run builds\nand tests with it. 0 is no limit, and tells them nothing."`
 	Pane      paneConfig             `toml:"pane"`
 	View      viewConfig             `toml:"view"`
 	Agents    map[string]agentConfig `toml:"agents"`
@@ -60,7 +61,7 @@ type agentConfig struct {
 
 func defaultConfig() *config {
 	return &config{
-		Agent: "claude", Worktrees: ".worktree",
+		Agent: "claude", Worktrees: ".worktree", Heavy: 2,
 		// Each opens beside the lead's pane and leaves the focus there.
 		Pane: paneConfig{
 			Open:  "auto",
@@ -109,6 +110,9 @@ func (c *config) check() error {
 		if !regexp.MustCompile(`^#[0-9a-fA-F]{6}$`).MatchString(colour) {
 			return fmt.Errorf("%s: %q is not a colour like #bd93f9", configFile(), colour)
 		}
+	}
+	if c.Heavy < 0 {
+		return fmt.Errorf("%s: heavy must not be negative", configFile())
 	}
 	if c.View.SpinnerMS < 20 {
 		return fmt.Errorf("%s: spinner_ms must be at least 20", configFile())

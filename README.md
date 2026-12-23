@@ -42,6 +42,8 @@ A worker that can't go on without an answer ends its turn with a line that start
 
 `--limit 1h` stops a turn that takes longer, so that a stuck worker doesn't go on using your quota. Such a turn has failed, and can be resumed. `hench resume` can also change the limit, `--model` and `--effort` for the turns from then on.
 
+`hench heavy go test ./...` runs a command once fewer than two such commands run (`heavy` in the settings), counting every session and worker, and at low priority. Each worker is told, with its first brief, to put it in front of builds and tests: several that test at once can bring a machine to its knees.
+
 `hench wait a b --any` returns when the first ends. `hench status` sums up what a worker is doing, or every running one when given no name, and the report's footer the tokens its turn used.
 
 ## Look back
@@ -59,6 +61,7 @@ agent = "claude"
 keep_logs = "14d" # Deletes workers that ended before that, except those with a worktree. Kept for good unless set.
 history = "30d" # Keeps the transcripts of deleted workers for that long. None unless set.
 worktrees = ".worktree" # Where --worktree puts them, from the top of the repository
+heavy = 2 # How many `hench heavy` commands run at once; 0 for no limit
 on_finish = 'say "$HENCH_NAME $HENCH_STATE"' # Not when hench's own process was killed
 
 [pane]

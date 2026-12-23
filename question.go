@@ -1,18 +1,35 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"regexp"
 	"strings"
 )
 
-// howToAsk is sent with a worker's first brief, whichever agent it is.
+// howToAsk is sent with a worker's first brief, whichever agent it is, unless the
+// answer has to be JSON, which has no room for a question.
 const howToAsk = `No one is at the keyboard. If you can't finish without a decision or a fact that only whoever wrote this has, do what you can without it, then end your last message with a line that starts with "QUESTION:" and asks for it. The answer comes as your next message.`
 
-// explain adds to a worker's first brief how to ask something. An answer that has to
-// be JSON has no room for a question.
+// explain adds to a worker's first brief what every worker needs to know.
 func (t *turn) explain() error {
-	if !t.fresh || t.Schema != nil {
+	if !t.fresh {
+		return nil
+	}
+	var more string
+	if t.Schema == nil {
+		more = "\n\n" + howToAsk
+	}
+	if c, err := loadConfig(); err != nil {
+		return err
+	} else if c.Heavy > 0 {
+		self, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		more += "\n\n" + fmt.Sprintf(howToHeavy, quote(self))
+	}
+	if more == "" {
 		return nil
 	}
 	brief, err := os.ReadFile(t.files.brief)
@@ -20,7 +37,7 @@ func (t *turn) explain() error {
 		return err
 	}
 	t.files.brief += ".sent"
-	return os.WriteFile(t.files.brief, []byte(strings.TrimSpace(string(brief))+"\n\n"+howToAsk+"\n"), 0o600)
+	return os.WriteFile(t.files.brief, []byte(strings.TrimSpace(string(brief))+more+"\n"), 0o600)
 }
 
 // Agents may set the word in bold.

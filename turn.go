@@ -347,7 +347,7 @@ func (w *lineWriter) flush() {
 // What a Claude session or a terminal tells its children about itself. A worker
 // isn't part of the lead's session, and its hooks mustn't report as the lead's pane.
 var (
-	notInherited = regexp.MustCompile(`^(CLAUDECODE|CLAUDE_PID|CLAUDE_EFFORT|CLAUDE_CODE_.*|AI_AGENT|REX_BLOCK|OSC7577_TOKEN|HC_TERMINAL_ID|TMUX|TMUX_PANE)$`)
+	notInherited = regexp.MustCompile(`^(CLAUDECODE|CLAUDE_PID|CLAUDE_EFFORT|CLAUDE_CODE_.*|AI_AGENT|REX_BLOCK|OSC7577_TOKEN|HC_TERMINAL_ID|TMUX|TMUX_PANE|HENCH_HEAVY)$`)
 	inherited    = regexp.MustCompile(`^CLAUDE_CODE_(USE_|OAUTH_)`)
 )
 

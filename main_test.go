@@ -43,6 +43,7 @@ type object = map[string]any
 // ownPart is a brief without what hench adds.
 func ownPart(brief string) string {
 	own, _, _ := strings.Cut(brief, "\n\n"+howToAsk)
+	own = regexp.MustCompile(`\n\nOthers share this machine\.[^\n]*`).ReplaceAllString(own, "")
 	return own
 }
 
@@ -312,7 +313,7 @@ func (r *rig) command(env []string, input string, args ...string) *exec.Cmd {
 		"HENCH_TEST_AS=hench", "HENCH_TEST_CALLS="+filepath.Join(r.root, "calls"),
 		"HOME="+r.root, "CLAUDE_CONFIG_DIR="+r.root, "PATH="+filepath.Join(r.root, "bin")+":"+os.Getenv("PATH"),
 		"XDG_STATE_HOME="+filepath.Join(r.root, "state"), "XDG_CONFIG_HOME="+filepath.Join(r.root, "config"),
-		"REX_BLOCK=me", "PI_CODING_AGENT_DIR=")
+		"REX_BLOCK=me", "HENCH_HEAVY=", "PI_CODING_AGENT_DIR=")
 	cmd.Env = append(cmd.Env, env...)
 	return cmd
 }
@@ -936,7 +937,7 @@ func TestWorkerAsksAndIsAnswered(t *testing.T) {
 	// JSON has no room for a question.
 	r.ok("QUESTION: what?", "start", "strict", "--schema", r.write("schema.json", `{"type":"object"}`))
 	equal(t, r.ok("", "wait", "strict"), "strict: finished\n")
-	equal(t, isFile(r.root+"/state/hench/strict/brief-1.md.sent"), false)
+	equal(t, strings.Contains(r.read("state/hench/strict/brief-1.md.sent"), "No one is at the keyboard"), false)
 }
 
 func TestQuestionIsTheEndOfAReport(t *testing.T) {
