@@ -260,6 +260,22 @@ type rig struct {
 func newRig(t *testing.T) *rig {
 	t.Helper()
 	t.Parallel()
+	return rigFor(t)
+}
+
+// rigHere is a rig whose home is this process's too, for what runs in a terminal.
+func rigHere(t *testing.T) *rig {
+	t.Helper()
+	r := rigFor(t)
+	for _, entry := range r.env() {
+		name, value, _ := strings.Cut(entry, "=")
+		t.Setenv(name, value)
+	}
+	return r
+}
+
+func rigFor(t *testing.T) *rig {
+	t.Helper()
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -309,13 +325,17 @@ func (r *rig) command(env []string, input string, args ...string) *exec.Cmd {
 	cmd := exec.Command(self, args...)
 	cmd.Dir = r.root
 	cmd.Stdin = strings.NewReader(input)
-	cmd.Env = append(os.Environ(),
-		"HENCH_TEST_AS=hench", "HENCH_TEST_CALLS="+filepath.Join(r.root, "calls"),
-		"HOME="+r.root, "CLAUDE_CONFIG_DIR="+r.root, "PATH="+filepath.Join(r.root, "bin")+":"+os.Getenv("PATH"),
-		"XDG_STATE_HOME="+filepath.Join(r.root, "state"), "XDG_CONFIG_HOME="+filepath.Join(r.root, "config"),
-		"REX_BLOCK=me", "HENCH_HEAVY=", "PI_CODING_AGENT_DIR=")
-	cmd.Env = append(cmd.Env, env...)
+	cmd.Env = append(append(os.Environ(), r.env()...), env...)
 	return cmd
+}
+
+func (r *rig) env() []string {
+	return []string{
+		"HENCH_TEST_AS=hench", "HENCH_TEST_CALLS=" + filepath.Join(r.root, "calls"),
+		"HOME=" + r.root, "CLAUDE_CONFIG_DIR=" + r.root, "PATH=" + filepath.Join(r.root, "bin") + ":" + os.Getenv("PATH"),
+		"XDG_STATE_HOME=" + filepath.Join(r.root, "state"), "XDG_CONFIG_HOME=" + filepath.Join(r.root, "config"),
+		"REX_BLOCK=me", "HENCH_HEAVY=", "PI_CODING_AGENT_DIR=",
+	}
 }
 
 type ran struct {
@@ -889,7 +909,7 @@ func TestAttachShowsTheEarlierTurnsToo(t *testing.T) {
 	r.ok("", "wait", "parser")
 	r.ok("now the second", "resume", "parser")
 	r.ok("", "wait", "parser")
-	matches(t, r.ok("", "attach", "parser"), `(?s)a warning.*Turn 2:\S* now the second.*✓ finished`)
+	matches(t, r.ok("", "attach", "parser"), `(?s)Brief.*noise.*a warning.*Turn 2.*now the second.*✓ finished`)
 	equal(t, r.ok("", "report", "parser"), "did now the second\n")
 }
 

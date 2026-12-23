@@ -27,6 +27,7 @@ type config struct {
 	Heavy     int                    `toml:"heavy" comment:"How many commands under \"hench heavy\" run at once, in all sessions together. Workers are told to run builds\nand tests with it. 0 is no limit, and tells them nothing."`
 	Pane      paneConfig             `toml:"pane"`
 	View      viewConfig             `toml:"view"`
+	Tools     toolsConfig            `toml:"tools"`
 	Agents    map[string]agentConfig `toml:"agents"`
 }
 
@@ -45,6 +46,11 @@ type viewConfig struct {
 	OK        string `toml:"ok"`
 	Failed    string `toml:"failed"`
 	Mixed     string `toml:"mixed" comment:"Steps where only some calls failed, and a worker that needs an answer."`
+}
+
+type toolsConfig struct {
+	Git    string `toml:"git" comment:"What shows a worker's changes, run in its folder: \"lazygit\", \"tig\" or any shell command. \"auto\" is the\nfirst of those two that's installed."`
+	Search string `toml:"search" comment:"What picks a line when you search transcripts. It gets lines of an id, a tab and the text, and prints the\none that was chosen."`
 }
 
 type agentConfig struct {
@@ -74,6 +80,9 @@ func defaultConfig() *config {
 			CloseAfter: "1h",
 		},
 		View: viewConfig{SpinnerMS: 80, Running: "#bd93f9", OK: "#50fa7b", Failed: "#ff5555", Mixed: "#ffb86c"},
+		// The preview has the whole of a long line. The last two undo what FZF_DEFAULT_OPTS
+		// may say for lists of files.
+		Tools: toolsConfig{Git: "auto", Search: `fzf --delimiter '\t' --with-nth 2.. --exact --no-sort --layout reverse --preview 'printf %s {2..}' --preview-window down:4:wrap --height 100% --no-multi`},
 	}
 }
 

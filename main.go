@@ -213,11 +213,8 @@ func (r resumeCmd) Run(c *config) error {
 	if err != nil {
 		return err
 	}
-	// Two processes on one session would both write to it.
-	if busy, err := w.busy(); err != nil {
+	if err := w.idle(); err != nil {
 		return err
-	} else if busy {
-		return fmt.Errorf("%s is still running", w.Name)
 	}
 	if r.Model != "" {
 		w.Model, w.Effort = r.Model, c.Agents[w.Agent].Effort
@@ -241,18 +238,8 @@ func (r resumeCmd) Run(c *config) error {
 	if err != nil {
 		return err
 	}
-	w.Turn++
-	// Creating the brief claims the turn: of two resumes at once, one gets it.
-	name := w.files(w.Turn).brief
-	file, err := os.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if errors.Is(err, fs.ErrExist) {
-		return fmt.Errorf("%s is being resumed by someone else (if not, delete %s)", w.Name, name)
-	} else if err != nil {
+	if err := w.claim(message); err != nil {
 		return err
-	}
-	_, err = file.Write(message)
-	if err := errors.Join(err, file.Close()); err != nil {
-		return errors.Join(err, os.Remove(name)) // Or it would count as claimed.
 	}
 	return begin(w, c, r.NoPane)
 }
@@ -413,11 +400,8 @@ func (c reportCmd) Run() error {
 		say("%s is still running; log: %s", w.Name, log)
 		return status(r)
 	}
-	if r.Data != nil {
-		data, _ := json.MarshalIndent(r.Data, "", "  ")
-		fmt.Println(string(data))
-	} else if r.Report != "" {
-		fmt.Println(r.Report)
+	if text := r.text(); text != "" {
+		fmt.Println(text)
 	}
 	if len(r.Denied) > 0 {
 		say("denied tool calls: %s", strings.Join(r.Denied, ", "))
@@ -428,6 +412,15 @@ func (c reportCmd) Run() error {
 		say("%s failed (%s); log: %s", w.Name, r.Reason, log)
 	}
 	return status(r)
+}
+
+// text is the report, or its JSON when that was asked for.
+func (r result) text() string {
+	if r.Data != nil {
+		data, _ := json.MarshalIndent(r.Data, "", "  ")
+		return string(data)
+	}
+	return r.Report
 }
 
 type attachCmd struct {
@@ -508,31 +501,44 @@ func (c rmCmd) Run(settings *config) error {
 		}
 		all = append(all, w)
 	}
-	for _, w := range all {
-		if !c.KeepWorktree {
-			left, err := w.unsaved(c.Ignored, all)
-			switch {
-			case errors.Is(err, errIgnored):
-				return fmt.Errorf("%s has %s; nothing was deleted. Copy what's needed, then use --ignored to delete them", w.Name, left)
-			case err != nil:
-				return err
-			case left != "":
-				return fmt.Errorf("%s has %s; nothing was deleted. Merge or push it, or use --keep-worktree", w.Name, left)
-			}
-		}
+	if err := c.check(all); err != nil {
+		return err
 	}
 	for _, w := range all {
-		if !c.KeepWorktree {
-			if err := w.removeWorktree(); err != nil {
-				return err
-			}
-		}
-		if err := settings.remove(w); err != nil {
+		if err := c.delete(w, settings); err != nil {
 			return err
 		}
 		fmt.Printf("%s: deleted\n", w.Name)
 	}
 	return nil
+}
+
+// check fails when deleting the workers would lose any work.
+func (c rmCmd) check(all []*worker) error {
+	if c.KeepWorktree {
+		return nil
+	}
+	for _, w := range all {
+		left, err := w.unsaved(c.Ignored, all)
+		switch {
+		case errors.Is(err, errIgnored):
+			return fmt.Errorf("%s has %s; nothing was deleted. Copy what's needed, then use --ignored to delete them", w.Name, left)
+		case err != nil:
+			return err
+		case left != "":
+			return fmt.Errorf("%s has %s; nothing was deleted. Merge or push it, or use --keep-worktree", w.Name, left)
+		}
+	}
+	return nil
+}
+
+func (c rmCmd) delete(w *worker, settings *config) error {
+	if !c.KeepWorktree {
+		if err := w.removeWorktree(); err != nil {
+			return err
+		}
+	}
+	return settings.remove(w)
 }
 
 type configCmd struct{}

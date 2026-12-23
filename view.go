@@ -69,9 +69,11 @@ type follower struct {
 func newFollower(w *worker, first, turn int) *follower {
 	f := &follower{worker: w, turn: turn, log: tail{path: w.files(turn).log}}
 	for n := first; n <= turn; n++ {
-		if n > first {
-			message, _ := os.ReadFile(w.files(n).brief)
+		message, err := os.ReadFile(w.files(n).brief)
+		if n > 1 {
 			f.transcript.nextTurn(n, string(message))
+		} else if err == nil {
+			f.transcript.tell("Brief", string(message))
 		}
 		if n < turn {
 			log := tail{path: w.files(n).log}
@@ -118,6 +120,7 @@ func view(w *worker, first, turn int, c *config) error {
 		if err := m.run(); err != nil {
 			return err
 		}
+		title = m.screen.title // A reply started another turn.
 		columns, _, _ = term.GetSize(os.Stdout.Fd())
 	} else {
 		for !f.ended {
@@ -164,6 +167,7 @@ type model struct {
 	closing  bool   // Nothing is to bring the view back.
 	program  string // What brings the view back.
 	app      string // What the terminal is told is running.
+	tools    toolsConfig
 	err      error
 	// When the view closes by itself: this long after it was last touched. 0 is never.
 	closeAfter time.Duration
@@ -177,7 +181,7 @@ func newModel(f *follower, title string, c *config) *model {
 	return &model{
 		follower: f, screen: newScreen(&f.transcript, c.View.looks(), f.worker.Cwd, title),
 		spin: time.Duration(c.View.SpinnerMS) * time.Millisecond, program: ownName(), app: c.app(f.worker.Agent),
-		touched: now(),
+		touched: now(), tools: c.Tools,
 	}
 }
 
@@ -187,7 +191,7 @@ func now() time.Time { return time.Now().Round(0) }
 // expired says whether the view is to close by itself: nobody used it for a while, and
 // there's nothing left to do about its turn.
 func (m *model) expired() bool {
-	return m.closeAfter > 0 && m.follower.ended && now().Sub(m.touched) >= m.closeAfter &&
+	return m.closeAfter > 0 && m.follower.ended && m.screen.draft == "" && now().Sub(m.touched) >= m.closeAfter &&
 		(m.gone || m.screen.state == succeeded || m.follower.worker.answered(m.follower.turn))
 }
 
@@ -216,12 +220,13 @@ func (m *model) Init() tea.Cmd {
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg.(type) {
-	case tea.WindowSizeMsg, tea.MouseClickMsg, tea.MouseReleaseMsg, tea.MouseWheelMsg, tea.KeyPressMsg:
+	case tea.WindowSizeMsg, tea.MouseClickMsg, tea.MouseReleaseMsg, tea.MouseWheelMsg, tea.KeyPressMsg,
+		tea.PasteMsg, noteMsg, pickedMsg, draftMsg:
 		m.drawn = nil
 	}
 	switch msg.(type) {
-	case tea.MouseClickMsg, tea.MouseWheelMsg, tea.KeyPressMsg:
-		m.touched = now()
+	case tea.MouseClickMsg, tea.MouseWheelMsg, tea.KeyPressMsg, tea.PasteMsg, noteMsg, pickedMsg, draftMsg:
+		m.touched, m.screen.note = now(), ""
 	}
 	switch msg := msg.(type) {
 	case pollMsg:
@@ -230,7 +235,20 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Batch(m.poll(), after(m.spin, spinMsg{}))
 		}
 		return m, m.poll()
+	case noteMsg:
+		m.screen.note = string(msg)
+	case pickedMsg:
+		m.screen.show(msg.hit)
+	case draftMsg:
+		m.screen.draft = string(msg)
+	case tea.PasteMsg:
+		if m.screen.replying {
+			m.screen.draft += pasted(msg.Content)
+		}
 	case goneMsg:
+		if !m.follower.ended {
+			return m, nil // A reply started another turn. This goes on once that's over.
+		}
 		if m.expired() {
 			return m.close()
 		}
@@ -270,9 +288,20 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.screen.scrollBy(wheelRows)
 		}
 	case tea.KeyPressMsg:
+		if m.screen.replying {
+			return m, m.typed(msg)
+		}
 		switch key := msg.String(); key {
 		case "q":
 			return m.close()
+		case "r":
+			m.startReply()
+		case "y":
+			return m, copyCmd(m.report())
+		case "d":
+			return m, m.tools.openGit(m.follower.worker)
+		case "/":
+			return m, m.tools.search(m.follower.worker, &m.follower.transcript)
 		case "ctrl+c":
 			if m.follower.ended {
 				return m.close()
@@ -293,6 +322,14 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// report is how the turn ended in the agent's words, or what it said last so far.
+func (m *model) report() string {
+	if text := m.follower.result.text(); text != "" {
+		return text
+	}
+	return m.follower.transcript.lastMessage()
+}
+
 // poll reads the files, and comes back in a moment unless the turn is over.
 func (m *model) poll() tea.Cmd {
 	var changed bool
@@ -306,7 +343,7 @@ func (m *model) poll() tea.Cmd {
 		return after(pollEvery, pollMsg{})
 	}
 	m.end()
-	m.touched = now()
+	m.touched, m.drawn = now(), nil
 	return after(goneEvery, goneMsg{})
 }
 
@@ -342,6 +379,7 @@ func (m *model) deleted() {
 		m.screen.state = stopped
 	}
 	m.screen.status += dim(" · deleted")
+	m.screen.replying, m.screen.draft = false, ""
 	m.closing, m.gone, m.drawn = true, true, nil
 }
 

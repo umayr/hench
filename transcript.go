@@ -54,8 +54,12 @@ func (t *transcript) nextTurn(number int, message string) {
 		i.message = ""
 	}
 	t.calls, t.terminals, t.step, t.latest = nil, nil, nil, nil
-	text := &item{text: fmt.Sprintf("**Turn %d:** %s", number, cut(strings.TrimSpace(message), 500)), notice: true}
-	t.items = append(t.items, text)
+	t.tell(fmt.Sprintf("Turn %d", number), message)
+}
+
+// tell adds what the agent was told.
+func (t *transcript) tell(label, message string) {
+	t.items = append(t.items, &item{told: label, text: strings.TrimSpace(message), notice: true})
 }
 
 // item is a message with the calls made after it, or one call.
@@ -65,7 +69,8 @@ type item struct {
 	text    string
 	calls   []*item
 	active  bool
-	notice  bool // Not the agent's words.
+	notice  bool   // Not the agent's words.
+	told    string // What the agent was told is called this: its brief, or a turn.
 
 	// A call.
 	isCall    bool
@@ -319,6 +324,8 @@ const (
 func (i *item) state() state {
 	if i.isCall {
 		return i.callState()
+	} else if i.told != "" {
+		return stopped // It has no colour of its own.
 	}
 	count := map[state]int{}
 	for _, call := range i.calls {

@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
@@ -17,6 +18,10 @@ var help = [][2]string{
 	{"↑ ↓", "select"},
 	{"wheel, PgUp PgDn", "scroll"},
 	{"g  G", "top, bottom"},
+	{"/", "search"},
+	{"r", "reply, once its turn is over"},
+	{"y", "copy its last message"},
+	{"d", "open its folder in lazygit or tig"},
 	{"Shift+drag", "select text"},
 	{"Ctrl+C", "stop the worker"},
 	{"q", "close the view"},
@@ -38,6 +43,11 @@ type screen struct {
 	state    state
 	help     bool
 	back     bool // It was opened from the list, and Esc goes back there.
+	note     string
+	replying bool // A message to the worker is being typed.
+	draft    string
+	found    string // What was searched for, and in which item.
+	foundIn  *item
 	cache    map[*item]cached
 	loaders  []loader
 }
@@ -99,13 +109,17 @@ func (s *screen) helpRows() int {
 // On the bottom edge the footer needs no row below its text: Rex stretches the last
 // row's background into its own margin, which pads it.
 func (s *screen) footRows() int {
+	rows := 1
+	if s.replying {
+		rows = len(s.composer())
+	}
 	if !s.roomy() {
-		return 1
+		return rows
 	}
 	if s.helpRows() > 0 {
-		return 4
+		rows++
 	}
-	return 3
+	return rows + 2
 }
 
 func (s *screen) height() int { return max(1, s.rows-1-s.footRows()-s.helpRows()) }
@@ -146,6 +160,35 @@ func (s *screen) toggle(i *item) {
 	if i.open {
 		s.follow = false
 	}
+}
+
+// show opens what a line that was searched for is in, and scrolls to it.
+func (s *screen) show(h hit) {
+	items := s.transcript.items
+	if h.item >= len(items) {
+		return
+	}
+	at := items[h.item]
+	at.open = !at.isMessage()
+	if h.call >= 0 && h.call < len(at.calls) && len(at.calls) > 1 {
+		at = at.calls[h.call]
+		at.open = true
+	}
+	if !at.isMessage() {
+		s.selected = at
+	}
+	all := s.layout()
+	line := slices.IndexFunc(all, func(r row) bool { return r.item == at })
+	s.found, s.foundIn = "", nil
+	// A long line is wrapped, sooner or later depending on where it is.
+	for _, width := range []int{s.columns - 12, 40, 20} {
+		text := ansi.Truncate(h.text, max(1, width), "")
+		if n := slices.IndexFunc(all, func(r row) bool { return r.item == at && strings.Contains(ansi.Strip(r.text), text) }); n >= 0 {
+			line, s.found, s.foundIn = n, text, at
+			break
+		}
+	}
+	s.scrollTo(line-s.height()/3, len(all))
 }
 
 func (s *screen) selectBy(step int) {
@@ -265,6 +308,8 @@ func (s *screen) draw(frame int) []string {
 		}
 		if r.first && r.item == s.selected {
 			r.text = bold("› ") + strings.TrimPrefix(r.text, "  ")
+		} else if s.found != "" && r.item == s.foundIn && strings.Contains(ansi.Strip(r.text), s.found) {
+			r.text = yellow("▌ ") + strings.TrimPrefix(r.text, "  ")
 		}
 		lines = append(lines, s.looks.paint(r, s.columns))
 	}
@@ -288,7 +333,9 @@ func (s *screen) footer(frame, below int) []string {
 		y += 2
 	}
 	left := s.spin("  "+s.status, frame, y)
-	if below > 0 {
+	if s.note != "" {
+		left += dim(" · ") + bold(oneLine(s.note, 300))
+	} else if below > 0 {
 		left += dim(fmt.Sprintf(" · ↓ %d more", below))
 	}
 	right := "? help"
@@ -297,13 +344,22 @@ func (s *screen) footer(frame, below int) []string {
 	} else if s.back {
 		right = "Esc back · ? help"
 	}
+	if s.state == asking {
+		right = "r reply · " + right
+	}
 	if space := s.columns - ansi.StringWidth(left) - ansi.StringWidth(right) - 2; space > 0 {
 		left += strings.Repeat(" ", space) + dim(right)
 	}
-	pad := s.looks.paint(row{state: s.state}, s.columns)
-	line := s.looks.paint(row{text: ansi.Truncate(left, s.columns, "…"), state: s.state}, s.columns)
-	if !s.roomy() {
-		return []string{line}
+	lines := []string{left}
+	if s.replying {
+		lines = s.composer()
 	}
-	return []string{"", pad, line, pad}[:s.footRows()]
+	for n, line := range lines {
+		lines[n] = s.looks.paint(row{text: ansi.Truncate(line, s.columns, "…"), state: s.state}, s.columns)
+	}
+	if !s.roomy() {
+		return lines
+	}
+	pad := s.looks.paint(row{state: s.state}, s.columns)
+	return append(append([]string{"", pad}, lines...), pad)[:s.footRows()]
 }

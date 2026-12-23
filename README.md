@@ -48,7 +48,21 @@ A worker that can't go on without an answer ends its turn with a line that start
 
 ## Look back
 
-`hench` alone, in a terminal, lists the workers: those that need an answer, that run, and that ended. Type to filter the list, press Enter to read a transcript, and `q` or Esc to go back.
+`hench` alone, in a terminal, lists the workers: those that need an answer, that run, and that ended. It says what each running one is doing, and for how long when that's a minute or more, and what each has used. The total at the top is of the turns that ended today, as far as their workers or transcripts are still there.
+
+Type to filter the list, press Enter to read a transcript, and `q` or Esc to go back. `?` shows these keys:
+
+| In the list | In a transcript | |
+| ----------- | --------------- | - |
+| Ctrl+F      | `/`             | Search, in all transcripts or in this one, with [fzf](https://github.com/junegunn/fzf). Enter goes to the line. |
+| Ctrl+R      | `r`             | Reply, once the turn is over. Ctrl+E writes it in your `$EDITOR`. |
+| Ctrl+Y      | `y`             | Copy the worker's last message. |
+| Ctrl+D      | `d`             | Open its folder in [lazygit](https://github.com/jesseduffield/lazygit) or [tig](https://github.com/jonas/tig). |
+| Ctrl+X      |                 | Stop it or, once it ended, delete it, after a `y`. As with `hench rm`, work that's nowhere else stays. |
+
+fzf, lazygit and tig are optional: without them, those keys say what to install, and all else works. Any other program can take their place, under `[tools]` in the settings.
+
+A transcript starts with the brief. Click it to read all of it.
 
 `hench rm` deletes a worker's transcript with it. To keep those, set `history = "30d"`: the briefs, transcripts and reports of deleted workers then stay in the list for that long. They hold whatever the worker read or printed, secrets too. They are in `~/.local/state/hench/.history`; delete that folder to forget them all, also after you turn the setting off.
 
@@ -84,6 +98,10 @@ background_limit = "1h" # End a turn that goes on only for something it left run
 [view]
 running = "#bd93f9"
 spinner_ms = 80
+
+[tools]
+git = "tig status" # Any shell command, run in the worker's folder; "auto" is lazygit or else tig
+search = "sk --delimiter '\t' --with-nth 2.. --exact" # Instead of fzf: it gets lines of an id, a tab and the text, and prints the one chosen
 ```
 
 A view gives its terminal a title, such as `parser · haiku`, and says what the worker is doing, how its turn ended and the first line of its report. Rex shows these in its lists, with the icon of the agent, and marks a worker that needs an answer as blocked until it gets one. Other terminals ignore what they don't know.

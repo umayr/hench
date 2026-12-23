@@ -96,7 +96,7 @@ func browserOf(t *testing.T) *browser {
 	add(live("broken"), "broken", &result{State: "failed", Reason: "no\x1b[31m model"}, "b", time.Hour)
 	add(live("asks"), "asks", &result{State: "asking", Question: "Which port?"}, "b", 5*time.Hour)
 	add(filepath.Join(historyRoot(), "docs.1"), "docs", &result{OK: true, State: "finished", Report: "An older one."}, "b", 72*time.Hour)
-	b := newBrowser(defaultConfig().View)
+	b := newBrowser(defaultConfig())
 	b.rows = 40
 	if err := b.load(); err != nil {
 		t.Fatal(err)

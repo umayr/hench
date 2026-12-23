@@ -467,7 +467,28 @@ func (p painter) stepRows(step *item) []row {
 	return rows
 }
 
-func (i *item) isMessage() bool { return !i.isCall && len(i.calls) == 0 }
+// How much of a brief shows until it's opened.
+const toldLines = 3
+
+// toldRows are what the agent was told: its brief, or a later message.
+func (p painter) toldRows(i *item) []row {
+	lines := markdown(i.text, min(p.width-6, 110))
+	mark := "  "
+	if len(lines) > toldLines+1 {
+		mark = "▼ "
+		if !i.open {
+			more := len(lines) - toldLines
+			mark, lines = "▶ ", append(lines[:toldLines:toldLines], dim(fmt.Sprintf("… %d more lines", more)))
+		}
+	}
+	rows := []row{{"  " + dim(mark) + bold(i.told), i, i.state(), true}}
+	for _, line := range lines {
+		rows = append(rows, row{text: "    " + line, item: i, state: i.state()})
+	}
+	return rows
+}
+
+func (i *item) isMessage() bool { return !i.isCall && len(i.calls) == 0 && i.told == "" }
 
 // rows are the lines of one item.
 func (p painter) rows(i *item) []row {
@@ -485,6 +506,9 @@ func (p painter) rows(i *item) []row {
 	}
 	// Two columns stay clear on the right, as the marks leave on the left.
 	p.width -= 2
+	if i.told != "" {
+		return p.toldRows(i)
+	}
 	if !i.isCall {
 		return p.stepRows(i)
 	}

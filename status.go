@@ -24,6 +24,37 @@ type progress struct {
 	Usage   *usage `json:"usage,omitempty"`
 }
 
+// watch reads what the worker does in its current turn, and when, as its log grows.
+type watch struct {
+	transcript  transcript
+	log         tail
+	first, last int64 // When the first and last update came.
+	began       map[*item]int64
+}
+
+func newWatch(w *worker) *watch {
+	return &watch{log: tail{path: w.files(w.Turn).log}, began: map[*item]int64{}}
+}
+
+func (s *watch) read() {
+	s.log.each(func(line []byte) {
+		var n notification
+		if json.Unmarshal(line, &n) != nil {
+			return
+		}
+		s.transcript.add(n.Params.Update)
+		if n.Params.Meta != nil {
+			s.last = n.Params.Meta.At
+		}
+		if s.first == 0 {
+			s.first = s.last
+		}
+		if call := s.transcript.latest; call != nil && s.began[call] == 0 {
+			s.began[call] = s.last
+		}
+	})
+}
+
 func (w *worker) progress() (progress, error) {
 	// Asked first, so that the log is complete when the turn has ended.
 	r, err := w.status(w.Turn)
@@ -31,26 +62,9 @@ func (w *worker) progress() (progress, error) {
 		return progress{}, err
 	}
 	p := progress{Name: w.Name, Turn: w.Turn, State: r.State, Reason: r.Reason, TookMS: r.DurationMS, Usage: r.Usage, Asks: r.Question}
-	var t transcript
-	var first, last int64
-	began := map[*item]int64{}
-	log := tail{path: w.files(w.Turn).log}
-	log.each(func(line []byte) {
-		var n notification
-		if json.Unmarshal(line, &n) != nil {
-			return
-		}
-		t.add(n.Params.Update)
-		if n.Params.Meta != nil {
-			last = n.Params.Meta.At
-		}
-		if first == 0 {
-			first = last
-		}
-		if t.latest != nil && began[t.latest] == 0 {
-			began[t.latest] = last
-		}
-	})
+	seen := newWatch(w)
+	seen.read()
+	t, first, last := &seen.transcript, seen.first, seen.last
 	if r.State != "running" {
 		t.end()
 	}
@@ -68,7 +82,7 @@ func (w *worker) progress() (progress, error) {
 	p.TookMS, p.QuietMS = now-first, now-last
 	if current := t.current(); current != nil {
 		p.Now = painter{cwd: w.Cwd}.step(current)
-		p.NowMS = now - began[current]
+		p.NowMS = now - seen.began[current]
 	}
 	return p, nil
 }
@@ -117,6 +131,19 @@ func (p progress) String() string {
 		lines = append(lines, "last message: "+p.Message)
 	}
 	return strings.Join(lines, "\n")
+}
+
+// count is a number in five columns at most, as `950`, `120k`, `9.1M` or `214M`.
+func count(n int64) string {
+	switch {
+	case n < 1000:
+		return fmt.Sprint(n)
+	case n < 999_500:
+		return fmt.Sprintf("%dk", (n+500)/1000)
+	case n < 9_950_000:
+		return fmt.Sprintf("%.1fM", float64(n)/1e6)
+	}
+	return fmt.Sprintf("%dM", (n+500_000)/1_000_000)
 }
 
 // String says how many tokens were sent and written, as `120k tokens, 93% cached`.
