@@ -363,6 +363,8 @@ func TestListStopsAndDeletesOnceConfirmed(t *testing.T) {
 	refresh := func() string { b.Update(refreshMsg{}); return shownBy(b) }
 	repo := r.repo("app")
 	r.ok("hold", "start", "parser", "--worktree", "--cwd", repo)
+	// Before its agent runs, it can't note that it was stopped.
+	until(t, "the agent", func() bool { return isFile(filepath.Join(r.dir, "agent-1")) })
 	refresh()
 	press("ctrl+x")
 	matches(t, shownBy(b), `Stop parser\?.*y yes`)
