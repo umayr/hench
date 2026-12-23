@@ -26,6 +26,7 @@ type worker struct {
 	Schema  json.RawMessage `json:"schema,omitempty"`
 	Session string          `json:"session"`
 	Turn    int             `json:"turn"`
+	Limit   string          `json:"limit,omitempty"` // How long a turn may take.
 	// The folder and branch hench made for it, with --worktree.
 	Worktree string `json:"worktree,omitempty"`
 	Branch   string `json:"branch,omitempty"`

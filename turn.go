@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -36,6 +37,8 @@ type turn struct {
 	log, raw, errors *os.File
 	// Closed when someone asks the turn to stop.
 	stop chan struct{}
+	// Whether that was because it took too long.
+	tooLong atomic.Bool
 	// Lines on the agent's standard error that say nothing about the work.
 	noise *regexp.Regexp
 	// The agent's commands, to end them if it can't. Only watchStop's goroutine looks.
@@ -68,8 +71,20 @@ func superviseTurn(dir string, number int) error {
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGTERM, syscall.SIGINT)
 	signal.Ignore(syscall.SIGHUP)
+	var limit <-chan time.Time
+	if w.Limit != "" {
+		allowed, err := parseDuration(w.Limit)
+		if err != nil {
+			return err
+		}
+		limit = time.After(allowed)
+	}
 	go func() {
-		<-signals
+		select {
+		case <-signals:
+		case <-limit:
+			t.tooLong.Store(true)
+		}
 		close(t.stop)
 	}()
 
@@ -102,6 +117,8 @@ func superviseTurn(dir string, number int) error {
 		r.OK, r.State, r.Reason = false, "asking", "needs an answer"
 	case r.OK:
 		r.State, r.Reason = "finished", "finished"
+	case t.tooLong.Load():
+		r.State, r.Reason = "failed", "reached its limit of "+w.Limit
 	case t.stopped():
 		r.State, r.Reason = "stopped", "stopped"
 	default:

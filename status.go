@@ -94,7 +94,10 @@ func (p progress) String() string {
 		head += " in " + ms(p.TookMS)
 	}
 	if p.Calls > 0 {
-		head += fmt.Sprintf(" · %d tool calls", p.Calls)
+		head += fmt.Sprintf(" · %d tool call", p.Calls)
+		if p.Calls > 1 {
+			head += "s"
+		}
 		if p.Failed > 0 {
 			head += fmt.Sprintf(", %d failed", p.Failed)
 		}

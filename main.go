@@ -90,6 +90,7 @@ type startCmd struct {
 	Light    *bool  `negatable:"" help:"Leave out your hooks, plugins, skills and MCP servers, for a much shorter prompt."`
 	Schema   string `help:"A file with the JSON Schema the report must match."`
 	Worktree bool   `help:"Give it a git worktree and branch of its own, by its name, from the commit --cwd is on."`
+	Limit    string `placeholder:"DURATION" help:"Stop a turn that takes longer than this, such as 30m or 2h. It can still be resumed."`
 	NoPane   bool   `help:"Open no pane."`
 }
 
@@ -130,6 +131,9 @@ func (s startCmd) Run(c *config) error {
 	if err := a.prepare(w); err != nil {
 		return err
 	}
+	if err := w.setLimit(s.Limit); err != nil {
+		return err
+	}
 	if s.Schema != "" {
 		if err := readJSON(s.Schema, &w.Schema); err != nil {
 			return err
@@ -163,6 +167,22 @@ func (s startCmd) Run(c *config) error {
 	return begin(w, c, s.NoPane)
 }
 
+// setLimit is how long each turn from now on may take. 0 is no limit.
+func (w *worker) setLimit(limit string) error {
+	if limit == "" {
+		return nil
+	}
+	allowed, err := parseDuration(limit)
+	if err != nil {
+		return usageError("--limit: " + err.Error())
+	}
+	w.Limit = limit
+	if allowed == 0 {
+		w.Limit = ""
+	}
+	return nil
+}
+
 // begin launches the worker's turn, opens its pane and says what was started.
 func begin(w *worker, c *config, noPane bool) error {
 	if err := w.launch(); err != nil {
@@ -180,6 +200,9 @@ func begin(w *worker, c *config, noPane bool) error {
 
 type resumeCmd struct {
 	Name   string `arg:""`
+	Model  string `help:"Go on with another model. The effort is then its usual one, unless given."`
+	Effort string `help:"Go on with another effort."`
+	Limit  string `placeholder:"DURATION" help:"Change how long a turn may take. 0 is no limit."`
 	NoPane bool   `help:"Open no pane."`
 }
 
@@ -193,6 +216,24 @@ func (r resumeCmd) Run(c *config) error {
 		return err
 	} else if busy {
 		return fmt.Errorf("%s is still running", w.Name)
+	}
+	if r.Model != "" {
+		w.Model, w.Effort = r.Model, c.Agents[w.Agent].Effort
+	}
+	if r.Effort != "" {
+		w.Effort = r.Effort
+	}
+	if r.Model != "" || r.Effort != "" {
+		a, err := c.agent(w.Agent)
+		if err != nil {
+			return err
+		}
+		if err := a.prepare(w); err != nil {
+			return err
+		}
+	}
+	if err := w.setLimit(r.Limit); err != nil {
+		return err
 	}
 	message, err := readInput()
 	if err != nil {
@@ -301,16 +342,36 @@ func (c waitCmd) Run() error {
 }
 
 type statusCmd struct {
-	Names []string `arg:"" name:"name"`
+	Names []string `arg:"" optional:"" name:"name" help:"The workers. All that are running, unless given."`
 	JSON  bool     `help:"Print it as JSON, one line per worker."`
 }
 
 func (c statusCmd) Run() error {
+	var chosen []*worker
 	for _, name := range c.Names {
 		w, err := loadWorker(name)
 		if err != nil {
 			return err
 		}
+		chosen = append(chosen, w)
+	}
+	if len(c.Names) == 0 {
+		all, err := allWorkers()
+		if err != nil {
+			return err
+		}
+		for _, w := range all {
+			if r, err := w.status(w.Turn); err != nil {
+				return err
+			} else if r.State == "running" {
+				chosen = append(chosen, w)
+			}
+		}
+		if len(chosen) == 0 {
+			fmt.Fprintln(os.Stderr, "hench: no worker is running")
+		}
+	}
+	for _, w := range chosen {
 		p, err := w.progress()
 		if err != nil {
 			return err

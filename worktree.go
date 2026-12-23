@@ -59,6 +59,19 @@ func (w *worker) worktreeGone() bool {
 	return w.Worktree == "" || errors.Is(folder, fs.ErrNotExist) && errors.Is(repo, fs.ErrNotExist)
 }
 
+// submodules are the ones checked out in a worktree, and theirs. Each has a clone of its
+// own there.
+func submodules(dir string) ([]string, error) {
+	if !isFile(filepath.Join(dir, ".gitmodules")) {
+		return nil, nil
+	}
+	found, err := git(dir, "submodule", "--quiet", "foreach", "--quiet", "--recursive", "pwd")
+	if err != nil || found == "" {
+		return nil, err
+	}
+	return strings.Split(found, "\n"), nil
+}
+
 // unsaved says what would be lost with the worker's folder and branch, if anything.
 // Branches that are to be deleted with it save nothing.
 func (w *worker) unsaved(ignoredToo bool, deleted []*worker) (string, error) {
@@ -67,17 +80,36 @@ func (w *worker) unsaved(ignoredToo bool, deleted []*worker) (string, error) {
 	}
 	var refs, ignored []string
 	if _, err := os.Stat(w.Worktree); err == nil {
-		// Said outright, since the user's git settings can hide untracked files.
-		status, err := git(w.Worktree, "status", "--porcelain", "--untracked-files=normal", "--ignored")
+		modules, err := submodules(w.Worktree)
 		if err != nil {
 			return "", err
 		}
-		for line := range strings.Lines(status) {
-			name, isIgnored := strings.CutPrefix(strings.TrimSpace(line), "!! ")
-			if !isIgnored {
-				return "uncommitted changes in " + w.Worktree, nil
+		for _, dir := range append(modules, w.Worktree) {
+			// Said outright, since the user's git settings can hide these.
+			status, err := git(dir, "status", "--porcelain", "--untracked-files=normal", "--ignored", "--ignore-submodules=none")
+			if err != nil {
+				return "", err
 			}
-			ignored = append(ignored, name)
+			for line := range strings.Lines(status) {
+				name, isIgnored := strings.CutPrefix(strings.TrimSpace(line), "!! ")
+				if !isIgnored {
+					return "uncommitted changes in " + dir, nil
+				}
+				if dir != w.Worktree {
+					name = filepath.Join(filepath.Base(dir), name)
+				}
+				ignored = append(ignored, name)
+			}
+		}
+		// A submodule's branches and stashes go with the folder.
+		for _, dir := range modules {
+			count, err := git(dir, "rev-list", "--count", "--all", "HEAD", "--not", "--remotes")
+			if err != nil {
+				return "", err
+			}
+			if count != "0" {
+				return fmt.Sprintf("%s commit(s) in %s that aren't pushed", count, dir), nil
+			}
 		}
 		// The worker may have left its branch for another commit.
 		head, err := git(w.Worktree, "rev-parse", "HEAD")
@@ -128,8 +160,16 @@ func (w *worker) removeWorktree() error {
 		return nil
 	}
 	if _, err := os.Stat(w.Worktree); err == nil {
-		// Without --force, so that git checks for changes once more.
-		if _, err := git(w.Repo, "worktree", "remove", w.Worktree); err != nil {
+		modules, err := submodules(w.Worktree)
+		if err != nil {
+			return err
+		}
+		args := []string{"worktree", "remove", w.Worktree}
+		if len(modules) > 0 {
+			// Git doesn't remove these otherwise. Without it, git checks for changes once more.
+			args = append(args, "--force")
+		}
+		if _, err := git(w.Repo, args...); err != nil {
 			return err
 		}
 	} else if _, err := git(w.Repo, "worktree", "prune"); err != nil {

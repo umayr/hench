@@ -387,6 +387,18 @@ func (r *rig) calls() []agentCall {
 	return all
 }
 
+// end kills processes. To the kernel, 0 is everything in the caller's own group, such as
+// the shell that runs the tests.
+func end(t *testing.T, pids ...int) {
+	t.Helper()
+	if slices.Contains(pids, 0) {
+		t.Fatal("no such process", pids)
+	}
+	for _, pid := range pids {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+	}
+}
+
 // until waits for something the test doesn't control the timing of.
 func until(t *testing.T, what string, done func() bool) {
 	t.Helper()
@@ -553,7 +565,7 @@ func TestInstructionsOfParentFoldersAreFound(t *testing.T) {
 func (r *rig) crash() (run, agent, child int) {
 	r.t.Helper()
 	r.ok("crash", "start", "parser")
-	until(r.t, "the command", func() bool { return r.read("child") != "" })
+	until(r.t, "the command", func() bool { return r.read("child") != "" && r.read("state/hench/parser/agent-1") != "" })
 	pid := func(name string) int {
 		var n int
 		_, _ = fmt.Sscan(r.read(name), &n)
@@ -566,7 +578,7 @@ func TestCommandsOfAKilledAgentAreEnded(t *testing.T) {
 	r := newRig(t)
 	_, agent, child := r.crash()
 	time.Sleep(familyEvery + 500*time.Millisecond)
-	_ = syscall.Kill(agent, syscall.SIGKILL)
+	end(t, agent)
 	got := r.run("", "wait", "parser", "--for", "20s")
 	equal(t, got.out, "parser: no result, killed by SIGKILL\n")
 	equal(t, startTime(child), 0)
@@ -575,7 +587,7 @@ func TestCommandsOfAKilledAgentAreEnded(t *testing.T) {
 func TestKilledHenchIsNoticedAndItsAgentCanBeStopped(t *testing.T) {
 	r := newRig(t)
 	run, agent, child := r.crash()
-	_ = syscall.Kill(run, syscall.SIGKILL)
+	end(t, run)
 	got := r.run("", "wait", "parser", "--for", "20s")
 	equal(t, got.code, exitFailed)
 	matches(t, got.out, "hench's own process was killed, but the agent still runs")
@@ -937,6 +949,60 @@ func TestQuestionIsTheEndOfAReport(t *testing.T) {
 	}
 }
 
+func TestTurnThatTakesTooLongIsStopped(t *testing.T) {
+	r := newRig(t)
+	for _, agent := range []string{"claude", "pi", "new"} {
+		r.ok("hold", "start", agent, "--agent", agent, "--limit", "1s")
+		got := r.run("", "wait", agent, "--for", "20s")
+		equal(t, got.code, exitFailed)
+		equal(t, got.out, agent+": reached its limit of 1s\n")
+	}
+	// It stays for later turns, until it's changed.
+	r.ok("busy", "start", "again", "--limit", "1s")
+	r.run("", "wait", "again", "--for", "20s")
+	r.ok("busy", "resume", "again")
+	matches(t, r.run("", "wait", "again", "--for", "20s").out, "limit of 1s")
+	r.ok("busy", "resume", "again", "--limit", "0")
+	equal(t, r.run("", "wait", "again", "--for", "2s").code, exitRunning)
+	r.ok("", "stop", "again")
+	equal(t, r.run("two", "start", "x", "--limit", "soon").code, exitUsage)
+}
+
+func TestResumeCanChangeTheModel(t *testing.T) {
+	r := newRig(t)
+	last := func(args ...string) agentCall {
+		r.ok("more", append([]string{"resume"}, args...)...)
+		r.ok("", "wait", args[0])
+		return r.calls()[len(r.calls())-1]
+	}
+	r.ok("one", "start", "parser", "--model", "haiku", "--effort", "low")
+	r.ok("", "wait", "parser")
+	equal(t, last("parser").after("--effort"), "low")
+	call := last("parser", "--model", "sonnet")
+	equal(t, call.after("--model"), "sonnet")
+	equal(t, call.after("--effort"), "")
+	call = last("parser", "--effort", "high")
+	equal(t, call.after("--model")+" "+call.after("--effort"), "sonnet high")
+
+	r.config("[agents.pi]\nprofiles = '" + r.write("profiles.json", `{"defaultProfile":"small","profiles":{"small":{"model":"x/s","effort":"low"},"big":{"model":"x/b","effort":"high"}}}`) + "'\n")
+	r.ok("one", "start", "p", "--agent", "pi")
+	r.ok("", "wait", "p")
+	call = last("p", "--model", "big")
+	equal(t, call.after("--model")+" "+call.after("--thinking"), "x/b high")
+	matches(t, r.run("more", "resume", "p", "--model", "huge").err, "not a worker profile")
+	equal(t, last("p").after("--model"), "x/b")
+}
+
+func TestStatusWithoutNamesIsOfAllThatRun(t *testing.T) {
+	r := newRig(t)
+	matches(t, r.run("", "status").err, "no worker is running")
+	r.ok("one", "start", "done")
+	r.ok("", "wait", "done")
+	r.ok("hold", "start", "a")
+	r.ok("hold", "start", "b")
+	matches(t, r.ok("", "status"), `^a: running.*\n(.*\n)?b: running`)
+}
+
 func TestWaitTakesSeveralWorkers(t *testing.T) {
 	r := newRig(t)
 	r.ok("hold", "start", "slow")
@@ -1011,6 +1077,37 @@ func TestWorktreeOfASubmoduleIsBesideItsFiles(t *testing.T) {
 	r.ok("", "rm", "parser")
 }
 
+func TestWorktreeWithSubmodulesIsOnlyRemovedWhenNothingIsLost(t *testing.T) {
+	r := newRig(t)
+	part, whole := r.repo("part"), r.repo("whole")
+	r.write("part/.gitignore", "junk\n")
+	r.git(part, "add", ".")
+	r.git(part, "commit", "-q", "-m", "second")
+	r.git(whole, "submodule", "--quiet", "add", part, "mod")
+	r.git(whole, "commit", "-q", "-m", "second")
+	r.ok("one", "start", "parser", "--worktree", "--cwd", whole)
+	r.ok("", "wait", "parser")
+	made := filepath.Join(whole, ".worktree/parser")
+	mod := filepath.Join(made, "mod")
+	r.git(made, "submodule", "--quiet", "update", "--init")
+	r.git(whole, "config", "diff.ignoreSubmodules", "all")
+
+	r.write("whole/.worktree/parser/mod/junk", "x")
+	matches(t, r.run("", "rm", "parser").err, "git ignores in .*mod/junk")
+	r.write("whole/.worktree/parser/mod/new", "x")
+	matches(t, r.run("", "rm", "parser", "--ignored").err, "uncommitted changes in .*/mod;")
+	r.git(mod, "checkout", "-q", "-b", "mine")
+	r.git(mod, "add", ".")
+	r.git(mod, "commit", "-q", "-m", "third")
+	r.git(mod, "checkout", "-q", "--detach", "HEAD~1")
+	matches(t, r.run("", "rm", "parser", "--ignored").err, `1 commit\(s\) in .*/mod that aren't pushed`)
+	r.git(mod, "push", "-q", "origin", "mine")
+	r.ok("", "rm", "parser", "--ignored")
+	_, err := os.Stat(made)
+	equal(t, os.IsNotExist(err), true)
+	equal(t, r.git(whole, "branch", "--list", "parser"), "")
+}
+
 func TestWorkerCanBeRemovedAfterItsRepository(t *testing.T) {
 	r := newRig(t)
 	repo := r.repo("repo")
@@ -1063,8 +1160,7 @@ func TestCommandLeftByAKilledHenchAndAgentCanBeStopped(t *testing.T) {
 	r := newRig(t)
 	run, agent, child := r.crash()
 	until(t, "the note", func() bool { return strings.Contains(r.read("state/hench/parser/family-1"), fmt.Sprint(child)) })
-	_ = syscall.Kill(run, syscall.SIGKILL)
-	_ = syscall.Kill(agent, syscall.SIGKILL)
+	end(t, run, agent)
 	until(t, "their end", func() bool { return startTime(run)+startTime(agent) == 0 })
 	matches(t, r.run("", "wait", "parser").out, "a command it started still runs")
 	matches(t, r.run("", "rm", "parser").err, "still running")
@@ -1176,10 +1272,9 @@ func TestKeepLogsDeletesOldWorkersOnly(t *testing.T) {
 	}
 	r.write("state/hench/.DS_Store", "Finder's")
 	r.ok("hold", "start", "lost")
-	until(t, "the agent", func() bool { return strings.Contains(r.read("calls"), "hold") })
-	for _, name := range []string{"run-1", "agent-1"} {
-		_ = syscall.Kill(recordedProcess(filepath.Join(r.root, "state/hench/lost", name)), syscall.SIGKILL)
-	}
+	files := (&worker{dir: filepath.Join(r.root, "state/hench/lost")}).files(1)
+	until(t, "the agent", func() bool { return recordedProcess(files.agent) != 0 })
+	end(t, recordedProcess(files.run), recordedProcess(files.agent))
 	past := time.Now().Add(-48 * time.Hour)
 	until(t, "the end", func() bool { return strings.Contains(r.run("", "wait", "lost", "--for", "0s").out, "ended") })
 	if err := os.Chtimes(filepath.Join(r.root, "state/hench/lost/log-1.jsonl"), past, past); err != nil {

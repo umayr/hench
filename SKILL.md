@@ -38,10 +38,11 @@ It starts in `--cwd`, or the current folder. Give each worker that edits files a
 ## While it runs
 
 - Wait with `hench wait NAME... --for DURATION`, never with `sleep` or a loop. With `--any` it returns as soon as one of them has ended. Run it in the background if you can be told when it ends.
-- `hench status NAME...` says in a few lines what a worker is doing: how many calls, the current one and for how long, its last message. Use it, not the log, to see whether one is stuck.
+- `hench status NAME...` says in a few lines what a worker is doing: how many calls, the current one and for how long, its last message. Without a name it covers all that are running. Use it, not the log, to see whether one is stuck.
 - `hench list` shows every worker and its state. `--json` works on `wait`, `status`, `report` and `list`.
+- Start one you won't watch with `--limit 1h`, or as long as the work may need. A turn that takes longer is stopped and has failed; `resume` goes on with it.
 - `hench stop NAME` stops one. `hench resume` picks its session up again.
-- A worker is one session: `resume` works only once its turn has ended, and keeps what it learned. If a turn ended before the agent did anything, its brief is sent again with your message.
+- A worker is one session: `resume` works only once its turn has ended, and keeps what it learned. `resume NAME --model MODEL` goes on with another model, such as a stronger one when it struggles. If a turn ended before the agent did anything, its brief is sent again with your message.
 
 ## When it asks
 

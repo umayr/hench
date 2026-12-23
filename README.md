@@ -40,7 +40,9 @@ This is a personal project, shared as it is. Issues and pull requests are welcom
 
 A worker that can't go on without an answer ends its turn with a line that starts with `QUESTION:`. `hench wait` prints the question and exits with 3, and `hench resume` answers it. Each worker is told this with its first brief, except those with a `--schema`.
 
-`hench wait a b --any` returns when the first ends. `hench status` sums up what a worker is doing, and the report's footer the tokens its turn used.
+`--limit 1h` stops a turn that takes longer, so that a stuck worker doesn't go on using your quota. Such a turn has failed, and can be resumed. `hench resume` can also change the limit, `--model` and `--effort` for the turns from then on.
+
+`hench wait a b --any` returns when the first ends. `hench status` sums up what a worker is doing, or every running one when given no name, and the report's footer the tokens its turn used.
 
 ## Settings
 
@@ -50,7 +52,7 @@ A worker that can't go on without an answer ends its turn with a line that start
 agent = "claude"
 keep_logs = "14d" # Deletes workers that ended before that, except those with a worktree. Kept for good unless set.
 worktrees = ".worktree" # Where --worktree puts them, from the top of the repository
-on_finish = 'say "$HENCH_NAME $HENCH_STATE"'
+on_finish = 'say "$HENCH_NAME $HENCH_STATE"' # Not when hench's own process was killed
 
 [pane]
 open = "auto" # Rex, Herdr or tmux; "" for none
@@ -105,6 +107,12 @@ Measured with four workers and four open views on a turn of 300 calls:
 ## Tests
 
 `go test ./...` runs hench itself against fake agents. `-short` skips the one that takes as long as an agent is given to stop.
+
+To see whether an update of an agent broke something, run them for real. It takes two short turns of each, with the model given:
+
+```sh
+HENCH_REAL="claude=haiku pi=" go test -v -run RealAgents
+```
 
 ## Licence
 
