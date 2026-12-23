@@ -112,13 +112,30 @@ options = { mode = "auto" } # The agent's own session options
 allow = false # Grant what it asks permission for
 background_limit = "1h" # End a turn that goes on only for something it left running
 
-[view]
+[view] # These are the defaults, from the Dracula theme
 running = "#bd93f9"
+ok = "#50fa7b"
+failed = "#ff5555"
+mixed = "#ffb86c" # Only some calls failed, or it needs an answer
+background = "#21222c" # Of briefs and footers; the colours above tint it for their rows
+text = "#f8f8f2" # On any of those backgrounds
 spinner_ms = 80
 
 [tools]
 git = "tig status" # Any shell command, run in the worker's folder; "auto" is lazygit or else tig
 search = "sk --delimiter '\t' --with-nth 2.. --exact" # Instead of fzf: it gets lines of an id, a tab and the text, and prints the one chosen
+```
+
+Colours are written as `#rrggbb`. The red, green and yellow in edits and commands are your terminal's own. These suit a light terminal:
+
+```toml
+[view]
+running = "#7c3aed"
+ok = "#15803d"
+failed = "#dc2626"
+mixed = "#b45309"
+background = "#f0f0f4"
+text = "#282a36"
 ```
 
 A view gives its terminal a title, such as `parser · haiku`, and says what the worker is doing, how its turn ended and the first line of its report. Rex shows these in its lists, with the icon of the agent, and marks a worker that needs an answer as blocked until it gets one. Other terminals ignore what they don't know.

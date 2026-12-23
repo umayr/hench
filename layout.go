@@ -159,35 +159,40 @@ func shortTime(d time.Duration) string {
 	return fmt.Sprintf("%dm %ds", seconds/60, seconds%60)
 }
 
-// look is how a state shows: its mark, the colour of the mark and name, and the
-// background of its rows.
+// look is how a state shows: its mark, the colour of the mark and name, the background
+// of its rows and the text on it.
 type look struct {
-	mark, fore, back string
+	mark, fore, back, text string
 }
 
 type looks map[state]look
 
-// The colour a row's background starts from; its own colour tints it.
-var backdrop = [3]int{33, 34, 44}
+const defaultBackground = "#21222c"
 
-// The default colours' backgrounds, tuned by eye.
+// The default colours' backgrounds on the default one, tuned by eye.
 var backs = map[string][3]int{
 	"#bd93f9": {51, 45, 70}, "#50fa7b": {34, 56, 44}, "#ff5555": {58, 34, 40}, "#ffb86c": {58, 46, 34},
 }
 
+// rgb reads a colour that the settings were checked to have as #rrggbb.
+func rgb(colour string) [3]int {
+	value, _ := strconv.ParseInt(strings.TrimPrefix(colour, "#"), 16, 32)
+	return [3]int{int(value >> 16), int(value >> 8 & 255), int(value & 255)}
+}
+
 func (v viewConfig) looks() looks {
+	code := func(c [3]int) string { return fmt.Sprintf("2;%d;%d;%d", c[0], c[1], c[2]) }
+	backdrop, text := rgb(v.Background), "38;"+code(rgb(v.Text))
 	tinted := func(mark, colour string) look {
-		value, _ := strconv.ParseInt(strings.TrimPrefix(colour, "#"), 16, 32)
-		rgb := [3]int{int(value >> 16), int(value >> 8 & 255), int(value & 255)}
+		own := rgb(colour)
 		var back [3]int
-		for i := range rgb {
-			back[i] = backdrop[i] + (rgb[i]-backdrop[i])*12/100
+		for i := range own {
+			back[i] = backdrop[i] + (own[i]-backdrop[i])*12/100
 		}
-		if tuned, found := backs[colour]; found {
+		if tuned, found := backs[colour]; found && v.Background == defaultBackground {
 			back = tuned
 		}
-		code := func(c [3]int) string { return fmt.Sprintf("%d;%d;%d", c[0], c[1], c[2]) }
-		return look{mark, "38;2;" + code(rgb), "48;2;" + code(back)}
+		return look{mark, "38;" + code(own), "48;" + code(back), text}
 	}
 	return looks{
 		running:   tinted("●", v.Running),
@@ -195,7 +200,7 @@ func (v viewConfig) looks() looks {
 		failed:    tinted("✗", v.Failed),
 		mixed:     tinted("!", v.Mixed),
 		asking:    tinted("?", v.Mixed),
-		stopped:   {"■", "2", fmt.Sprintf("48;2;%d;%d;%d", backdrop[0], backdrop[1], backdrop[2])},
+		stopped:   {"■", "2", "48;" + code(backdrop), text},
 	}
 }
 
@@ -220,8 +225,8 @@ func (l looks) paint(r row, width int) string {
 	if r.state == plain {
 		return r.text
 	}
-	// The background is dark in any theme, so the text on it is always light.
-	const fore = "38;2;248;248;242"
+	// The background is the same in any theme, so the text on it is too.
+	fore := l[r.state].text
 	base := "\x1b[0;" + fore + ";" + l[r.state].back + "m"
 	text := strings.ReplaceAll(r.text, "\x1b[39m", "\x1b["+fore+"m")
 	text = strings.ReplaceAll(text, "\x1b[0m", base)

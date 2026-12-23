@@ -46,6 +46,9 @@ type viewConfig struct {
 	OK        string `toml:"ok"`
 	Failed    string `toml:"failed"`
 	Mixed     string `toml:"mixed" comment:"Steps where only some calls failed, and a worker that needs an answer."`
+
+	Background string `toml:"background" comment:"What the colours above tint, and the background of briefs and footers. In a light terminal, make this light\nand the text dark."`
+	Text       string `toml:"text" comment:"The text on any of those backgrounds."`
 }
 
 type toolsConfig struct {
@@ -79,7 +82,10 @@ func defaultConfig() *config {
 
 			CloseAfter: "1h",
 		},
-		View: viewConfig{SpinnerMS: 80, Running: "#bd93f9", OK: "#50fa7b", Failed: "#ff5555", Mixed: "#ffb86c"},
+		View: viewConfig{
+			SpinnerMS: 80, Running: "#bd93f9", OK: "#50fa7b", Failed: "#ff5555", Mixed: "#ffb86c",
+			Background: defaultBackground, Text: "#f8f8f2",
+		},
 		// The preview has the whole of a long line. The last two undo what FZF_DEFAULT_OPTS
 		// may say for lists of files.
 		Tools: toolsConfig{Git: "auto", Search: `fzf --delimiter '\t' --with-nth 2.. --exact --no-sort --layout reverse --preview 'printf %s {2..}' --preview-window down:4:wrap --height 100% --no-multi`},
@@ -122,7 +128,7 @@ func (c *config) check() error {
 	if _, err := parseDuration(c.Pane.CloseAfter); c.Pane.CloseAfter != "" && err != nil {
 		return fmt.Errorf("%s: pane.close_after: %w", configFile(), err)
 	}
-	for _, colour := range []string{c.View.Running, c.View.OK, c.View.Failed, c.View.Mixed} {
+	for _, colour := range []string{c.View.Running, c.View.OK, c.View.Failed, c.View.Mixed, c.View.Background, c.View.Text} {
 		if !regexp.MustCompile(`^#[0-9a-fA-F]{6}$`).MatchString(colour) {
 			return fmt.Errorf("%s: %q is not a colour like #bd93f9", configFile(), colour)
 		}

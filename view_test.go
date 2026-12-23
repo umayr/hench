@@ -143,6 +143,18 @@ func TestRowKeepsItsBackgroundToTheEdge(t *testing.T) {
 	equal(t, testLooks.paint(row{text: "plain"}, 80), "plain")
 }
 
+func TestColoursAreTheUsers(t *testing.T) {
+	v := defaultConfig().View
+	equal(t, v.looks()[running], look{"●", "38;2;189;147;249", "48;2;51;45;70", "38;2;248;248;242"})
+	equal(t, v.looks()[stopped].back, "48;2;33;34;44")
+	v.Background, v.Text = "#ffffff", "#000000"
+	light := v.looks()
+	// The default colours' own backgrounds are for the dark one.
+	equal(t, light[running], look{"●", "38;2;189;147;249", "48;2;248;243;255", "38;2;0;0;0"})
+	equal(t, light.paint(row{text: "a" + red("b"), state: stopped}, 3),
+		"\x1b[0;38;2;0;0;0;48;2;255;255;255ma\x1b[31mb\x1b[38;2;0;0;0m \x1b[0m")
+}
+
 func TestOpenCallShowsItsWholeCommandAndOutput(t *testing.T) {
 	turn := turnOf(bash("1", "one\ntwo"), answered("1", strings.Repeat("x", 90)+"\nend\n"))
 	turn.items[0].open = true
