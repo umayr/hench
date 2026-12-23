@@ -753,6 +753,28 @@ func TestOneOfSeveralResumesGetsTheTurn(t *testing.T) {
 	equal(t, len(r.calls()), 2)
 }
 
+func TestWorkerIsNeverLostWhileItStarts(t *testing.T) {
+	t.Parallel()
+	w := &worker{Name: "parser", dir: t.TempDir()}
+	for turn := range 500 {
+		files := w.files(turn)
+		_ = os.WriteFile(files.brief, nil, 0o600)
+		recorded := make(chan error)
+		go func() { recorded <- recordProcess(files.run, os.Getpid()) }()
+		for waiting := true; waiting; {
+			select {
+			case err := <-recorded:
+				equal(t, err, nil)
+				waiting = false
+			default:
+			}
+			r, err := w.status(turn)
+			equal(t, err, nil)
+			equal(t, r.State, "running")
+		}
+	}
+}
+
 func TestFolderThatIsGoneIsAFailureThatSaysSo(t *testing.T) {
 	r := newRig(t)
 	folder := filepath.Join(r.root, "gone")

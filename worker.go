@@ -194,6 +194,8 @@ func (w *worker) status(turn int) (result, error) {
 		return r, err
 	}
 	running := result{State: "running", Reason: "still running", Denied: []string{}}
+	// Asked first: a process that's recorded during what follows isn't lost.
+	_, unrecorded := os.Stat(files.run)
 	if recordedProcess(files.run) != 0 {
 		return running, nil
 	}
@@ -201,13 +203,13 @@ func (w *worker) status(turn int) (result, error) {
 	if r, ended, err := read(); ended || err != nil {
 		return r, err
 	}
-	if recordedProcess(files.agent) != 0 {
-		return result{State: "lost", Reason: "hench's own process was killed, but the agent still runs; end it with: hench stop " + w.Name, Denied: []string{}}, nil
-	}
-	if _, err := os.Stat(files.run); errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(unrecorded, fs.ErrNotExist) {
 		if brief, err := os.Stat(files.brief); err == nil && time.Since(brief.ModTime()) < 5*time.Second {
 			return running, nil
 		}
+	}
+	if recordedProcess(files.agent) != 0 {
+		return result{State: "lost", Reason: "hench's own process was killed, but the agent still runs; end it with: hench stop " + w.Name, Denied: []string{}}, nil
 	}
 	r := result{State: "lost", Reason: "ended without a result", Denied: []string{}}
 	if left := loadFamily(files.family); left.alive() {
