@@ -16,12 +16,15 @@ echo 'The empty-input test is missing. Add it.' | hench resume parser
 
 ## Install
 
-It needs Go 1.27 or newer to build, and runs on macOS and Linux:
+On macOS or Linux, with Homebrew:
 
 ```sh
-git clone https://github.com/umayr/hench && cd hench
-go build -trimpath -ldflags '-s -w' -o ~/.local/bin/hench .
+brew install umayr/tap/hench
 ```
+
+Or with Go 1.27 or newer: `go install github.com/umayr/hench@latest`.
+
+This is a personal project, shared as it is. Issues and pull requests are welcome, but may wait.
 
 ## Agents
 
