@@ -68,7 +68,7 @@ func defaultConfig() *config {
 		Pane: paneConfig{
 			Open:  "auto",
 			Rex:   `rex run -b "$REX_BLOCK" --split=right --focus=false --json --label {name} --cwd {cwd} -- {view}`,
-			Herdr: `hc run --bg --json --no-notify --parent "$HC_TERMINAL_ID" --cwd {cwd} --label workbench.title={name} -- {view}`,
+			Herdr: `hc run --bg --rm --json --no-notify --parent "$HC_TERMINAL_ID" --cwd {cwd} --label workbench.title={name} -- {view}`,
 			Tmux:  `tmux split-window -h -d -P -F '#{pane_id}' -c {cwd} {view}`,
 
 			CloseAfter: "1h",
