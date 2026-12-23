@@ -22,6 +22,7 @@ type config struct {
 	Worktrees string                 `toml:"worktrees" comment:"Where --worktree makes a worker's folder, from the top of the repository."`
 	Agent     string                 `toml:"agent" comment:"The agent when --agent isn't given."`
 	KeepLogs  string                 `toml:"keep_logs" comment:"Delete workers that ended longer ago than this, such as \"14d\". Empty keeps all."`
+	History   string                 `toml:"history" comment:"Keep the briefs, transcripts and reports of deleted workers for this long, such as \"30d\". Empty keeps none."`
 	OnFinish  string                 `toml:"on_finish" comment:"A shell command for when a turn ends. It gets HENCH_NAME, HENCH_STATE, HENCH_REASON, HENCH_CWD and HENCH_DIR."`
 	Pane      paneConfig             `toml:"pane"`
 	View      viewConfig             `toml:"view"`
@@ -101,6 +102,9 @@ func (c *config) check() error {
 	if _, err := parseDuration(c.KeepLogs); c.KeepLogs != "" && err != nil {
 		return fmt.Errorf("%s: keep_logs: %w", configFile(), err)
 	}
+	if _, err := parseDuration(c.History); c.History != "" && err != nil {
+		return fmt.Errorf("%s: history: %w", configFile(), err)
+	}
 	for _, colour := range []string{c.View.Running, c.View.OK, c.View.Failed, c.View.Mixed} {
 		if !regexp.MustCompile(`^#[0-9a-fA-F]{6}$`).MatchString(colour) {
 			return fmt.Errorf("%s: %q is not a colour like #bd93f9", configFile(), colour)
@@ -176,8 +180,12 @@ func (c *config) finished(w *worker, r result) error {
 	return cmd.Run()
 }
 
-// prune deletes workers that ended longer ago than keep_logs.
+// prune deletes workers that ended longer ago than keep_logs, and what's too old for the
+// history.
 func (c *config) prune() error {
+	if err := c.pruneHistory(); err != nil {
+		return err
+	}
 	if c.KeepLogs == "" {
 		return nil
 	}
@@ -199,7 +207,7 @@ func (c *config) prune() error {
 		}
 		// One with a worktree of its own goes only when asked: there may be work in it.
 		if err == nil && w.Worktree == "" && time.Since(ended.ModTime()) > keep {
-			if err := os.RemoveAll(w.dir); err != nil {
+			if err := c.remove(w); err != nil {
 				return err
 			}
 		}

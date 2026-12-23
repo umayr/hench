@@ -513,13 +513,25 @@ func TestReportMayHoldBackticks(t *testing.T) {
 	}
 }
 
-func TestViewClosesOnceItsWorkerIsDeleted(t *testing.T) {
-	w := &worker{Name: "x", Turn: 1, dir: t.TempDir()}
-	f := newFollower(w, 1, 1)
-	m := &model{follower: f, screen: newScreen(&f.transcript, testLooks, "/", "title")}
-	_, next := m.Update(goneMsg{})
-	_, quit := next().(tea.QuitMsg)
-	equal(t, quit, true)
+func TestViewStaysOnceItsWorkerIsDeleted(t *testing.T) {
+	for state, shown := range map[string]tea.ProgramState{"finished": tea.ProgramStateDone, "asking": tea.ProgramStateIdle} {
+		w := &worker{Name: "x", Turn: 1, dir: t.TempDir()}
+		_ = os.WriteFile(w.files(1).log, nil, 0o600)
+		_ = writeJSON(w.files(1).result, result{OK: state == "finished", State: state, Reason: state, Question: "Which?"})
+		f := newFollower(w, 1, 1)
+		claudeEvents(&f.transcript, text("All done."))
+		m := &model{follower: f, screen: newScreen(&f.transcript, testLooks, "/", "title"), program: "hench"}
+		m.Update(tea.WindowSizeMsg{Width: 80, Height: 20})
+		m.poll()
+		_ = os.RemoveAll(w.dir)
+		_, next := m.Update(goneMsg{})
+		equal(t, next == nil, true) // It neither quits nor looks again.
+		v := m.View()
+		equal(t, v.AltScreen, true)
+		equal(t, v.ProgramResume == nil, true)
+		equal(t, v.ProgramStatus.State, shown)
+		matches(t, strings.Join(m.screen.draw(0), "\n"), `(?s)All done\..*`+state+`.* · deleted`)
+	}
 }
 
 func TestTitleAndMessageSayWhatTheWorkerDoes(t *testing.T) {

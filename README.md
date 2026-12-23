@@ -44,6 +44,12 @@ A worker that can't go on without an answer ends its turn with a line that start
 
 `hench wait a b --any` returns when the first ends. `hench status` sums up what a worker is doing, or every running one when given no name, and the report's footer the tokens its turn used.
 
+## Look back
+
+`hench` alone, in a terminal, lists the workers: those that need an answer, that run, and that ended. Type to filter the list, press Enter to read a transcript, and `q` or Esc to go back.
+
+`hench rm` deletes a worker's transcript with it. To keep those, set `history = "30d"`: the briefs, transcripts and reports of deleted workers then stay in the list for that long. They hold whatever the worker read or printed, secrets too. They are in `~/.local/state/hench/.history`; delete that folder to forget them all, also after you turn the setting off.
+
 ## Settings
 
 `~/.config/hench/config.toml` (or under `$XDG_CONFIG_HOME`). `hench config` prints every setting with what it's for. Only this file is read, never one from a project, since a repository could otherwise choose what runs on your machine.
@@ -51,6 +57,7 @@ A worker that can't go on without an answer ends its turn with a line that start
 ```toml
 agent = "claude"
 keep_logs = "14d" # Deletes workers that ended before that, except those with a worktree. Kept for good unless set.
+history = "30d" # Keeps the transcripts of deleted workers for that long. None unless set.
 worktrees = ".worktree" # Where --worktree puts them, from the top of the repository
 on_finish = 'say "$HENCH_NAME $HENCH_STATE"' # Not when hench's own process was killed
 
@@ -77,7 +84,7 @@ spinner_ms = 80
 
 A view gives its terminal a title, such as `parser · haiku`, and says what the worker is doing, how its turn ended and the first line of its report. Rex shows these in its lists, with the icon of the agent, and marks a worker that needs an answer as blocked until it gets one. Other terminals ignore what they don't know.
 
-After Rex restarts, it can bring the views back too, once you trust `hench` in its `init.lua`. A view you closed stays closed.
+After Rex restarts, it can bring the views back too, once you trust `hench` in its `init.lua`. A view you closed stays closed. A view stays open when its worker is deleted, until you press `q`, but it can't come back after that.
 
 ```lua
 rex.set("resume.trust.hench", { command = { "hench", "attach", rex.match.name } })
@@ -102,6 +109,7 @@ Waiting and watching start no programs: macOS checks each one that starts, and a
 Measured with four workers and four open views on a turn of 300 calls:
 
 - A view uses about 0.5% of a core while the worker runs and none after, and 17 MB. The process that runs the worker uses almost none, and 8 to 16 MB.
+- The list uses about 0.7% of a core while a worker runs, 0.2% otherwise (with 30 workers and 100 in the history), and 18 MB.
 - The first request of a Claude worker, in the repository measured, is about 26,000 tokens, or 15,000 with `--light`. Tools a worker has no use for are left out, since each request describes all of them, and what differs between folders comes after the part that is cached, so workers share it.
 
 ## Tests

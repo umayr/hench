@@ -71,6 +71,7 @@ type cli struct {
 	Attach attachCmd `cmd:"" help:"Watch a worker in this terminal."`
 	Stop   stopCmd   `cmd:"" help:"Stop a worker. It can still be resumed."`
 	List   listCmd   `cmd:"" help:"List the workers."`
+	Browse browseCmd `cmd:"" help:"Look through the workers and their transcripts. In a terminal, hench alone does this too."`
 	Rm     rmCmd     `cmd:"" help:"Delete workers that aren't running, with their logs and reports."`
 	Config configCmd `cmd:"" help:"Print the settings, as the file to change them in."`
 	Skill  skillCmd  `cmd:"" help:"Print the guide for agents."`
@@ -492,7 +493,7 @@ type rmCmd struct {
 	Ignored      bool     `help:"Delete files that git ignores in that folder too, such as installed packages."`
 }
 
-func (c rmCmd) Run() error {
+func (c rmCmd) Run(settings *config) error {
 	var all []*worker
 	for _, name := range c.Names {
 		w, err := loadWorker(name)
@@ -525,7 +526,7 @@ func (c rmCmd) Run() error {
 				return err
 			}
 		}
-		if err := os.RemoveAll(w.dir); err != nil {
+		if err := settings.remove(w); err != nil {
 			return err
 		}
 		fmt.Printf("%s: deleted\n", w.Name)
@@ -604,6 +605,9 @@ func hench(args []string) int {
 		kong.Vars{"version": version}, kong.ConfigureHelp(kong.HelpOptions{Compact: true}))
 	if len(args) == 0 {
 		args = []string{"--help"}
+		if onTerminal() {
+			args = []string{"browse"}
+		}
 	}
 	ctx, err := parser.Parse(args)
 	if err != nil {
@@ -612,7 +616,7 @@ func hench(args []string) int {
 	}
 	c := defaultConfig()
 	switch command, _, _ := strings.Cut(ctx.Command(), " "); command {
-	case "start", "resume", "attach", "config", "_view":
+	case "start", "resume", "attach", "browse", "rm", "config", "_view":
 		// Only what needs the settings stops when they're wrong.
 		if c, err = loadConfig(); err != nil {
 			fmt.Fprintf(os.Stderr, "hench: %v\n", err)

@@ -107,17 +107,9 @@ func view(w *worker, first, turn int, c *config) error {
 	title := header(w, turn)
 	l := c.View.looks()
 	columns := 80
-	if term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd()) {
-		m := &model{
-			follower: f, screen: newScreen(&f.transcript, l, w.Cwd, title),
-			spin: time.Duration(c.View.SpinnerMS) * time.Millisecond, program: ownName(), app: c.app(w.Agent),
-		}
-		// Ctrl+C is a key here, and closing the pane must not wait for anything.
-		if _, err := tea.NewProgram(m).Run(); err != nil && !errors.Is(err, tea.ErrInterrupted) {
+	if onTerminal() {
+		if err := newModel(f, title, c).run(); err != nil {
 			return err
-		}
-		if m.err != nil {
-			return m.err
 		}
 		columns, _, _ = term.GetSize(os.Stdout.Fd())
 	} else {
@@ -162,12 +154,28 @@ type model struct {
 	spin     time.Duration
 	frame    int
 	stopping bool
-	closing  bool
+	closing  bool   // Nothing is to bring the view back.
 	program  string // What brings the view back.
 	app      string // What the terminal is told is running.
 	err      error
 	// What's drawn, until something changes.
 	drawn *tea.View
+}
+
+func newModel(f *follower, title string, c *config) *model {
+	return &model{
+		follower: f, screen: newScreen(&f.transcript, c.View.looks(), f.worker.Cwd, title),
+		spin: time.Duration(c.View.SpinnerMS) * time.Millisecond, program: ownName(), app: c.app(f.worker.Agent),
+	}
+}
+
+// run shows the turn until it's closed.
+func (m *model) run() error {
+	// Ctrl+C is a key here, and closing the pane must not wait for anything.
+	if _, err := tea.NewProgram(m).Run(); err != nil && !errors.Is(err, tea.ErrInterrupted) {
+		return err
+	}
+	return m.err
 }
 
 // loaders is the loaders' next frame. Bubble Tea turns it into text as it writes it, so
@@ -198,7 +206,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.poll()
 	case goneMsg:
 		if !isFile(m.follower.worker.files(m.follower.turn).log) {
-			return m.close() // Its transcript stays in the scrollback.
+			m.deleted()
+			return m, nil
 		}
 		if m.screen.state == asking {
 			m.end()
@@ -241,6 +250,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, func() tea.Msg { _, _ = w.interrupt(); return nil }
 			}
 		default:
+			if key == "esc" && m.screen.back && !m.screen.help {
+				return m.close()
+			}
 			m.screen.key(key)
 		}
 	}
@@ -266,19 +278,36 @@ func (m *model) poll() tea.Cmd {
 // end shows how the turn ended. A question that was answered since no longer waits.
 func (m *model) end() {
 	r := m.follower.result
-	m.screen.status = footer(r)
-	switch {
-	case r.State == "asking" && m.follower.worker.answered(m.follower.turn):
+	m.screen.status, m.screen.state = footer(r), r.state()
+	if r.State == "asking" && m.follower.worker.answered(m.follower.turn) {
 		m.screen.status, m.screen.state, m.drawn = bold(green("✓ answered")), succeeded, nil
-	case r.State == "asking":
-		m.screen.state = asking
-	case r.OK:
-		m.screen.state = succeeded
-	case r.State == "stopped":
-		m.screen.state = stopped
-	default:
-		m.screen.state = failed
 	}
+}
+
+// state is what colours a turn that ended so, or still runs.
+func (r result) state() state {
+	switch {
+	case r.State == "running":
+		return running
+	case r.State == "asking":
+		return asking
+	case r.OK:
+		return succeeded
+	case r.State == "stopped":
+		return stopped
+	}
+	return failed
+}
+
+// deleted keeps showing the transcript, which is all in memory, once its files are gone.
+// Nothing is left to look for, to answer or to bring back.
+func (m *model) deleted() {
+	_ = m.follower.log.file.Close() // Frees the space the log took.
+	if m.screen.state == asking {
+		m.screen.state = stopped
+	}
+	m.screen.status += dim(" · deleted")
+	m.closing, m.drawn = true, nil
 }
 
 // ownName is how to run hench again: by its name when that finds this program, as Rex's
@@ -319,13 +348,21 @@ func (m *model) message() string {
 	case !r.OK:
 		return oneLine(r.Reason, 160)
 	}
-	for line := range strings.Lines(t.lastMessage()) {
-		if text := oneLine(ansi.Strip(inline(strings.TrimLeft(line, "# "))), 160); text != "" {
-			return text
-		}
+	if text := firstLine(t.lastMessage()); text != "" {
+		return text
 	}
 	if !m.follower.ended {
 		return "Thinking"
+	}
+	return ""
+}
+
+// firstLine is the first line of a message that says something, without its markdown.
+func firstLine(message string) string {
+	for line := range strings.Lines(message) {
+		if text := oneLine(ansi.Strip(inline(strings.TrimLeft(line, "# "))), 160); text != "" {
+			return text
+		}
 	}
 	return ""
 }

@@ -37,6 +37,7 @@ type screen struct {
 	status   string
 	state    state
 	help     bool
+	back     bool // It was opened from the list, and Esc goes back there.
 	cache    map[*item]cached
 	loaders  []loader
 }
@@ -232,11 +233,13 @@ func (s *screen) spin(text string, frame, y int) string {
 
 // turn moves the loaders on to frame without drawing anything else. Drawing the whole
 // screen for each frame costs ten times as much.
-func (s *screen) turn(frame int) string {
+func (s *screen) turn(frame int) string { return s.looks.turn(s.loaders, frame) }
+
+func (l looks) turn(all []loader, frame int) string {
 	var out strings.Builder
-	for _, l := range s.loaders {
-		glyph := row{text: s.looks[running].paint(spinner[frame%len(spinner)]), state: l.state}
-		out.WriteString(ansi.SaveCursor + ansi.CursorPosition(l.x+1, l.y+1) + s.looks.paint(glyph, 1) + ansi.RestoreCursor)
+	for _, each := range all {
+		glyph := row{text: l[running].paint(spinner[frame%len(spinner)]), state: each.state}
+		out.WriteString(ansi.SaveCursor + ansi.CursorPosition(each.x+1, each.y+1) + l.paint(glyph, 1) + ansi.RestoreCursor)
 	}
 	return out.String()
 }
@@ -269,6 +272,9 @@ func (s *screen) draw(frame int) []string {
 	if rows := s.helpRows(); rows > 0 {
 		text := []string{""}
 		for _, line := range help {
+			if s.back && line[0] == "q" {
+				line = [2]string{"q, Esc", "back to the list"}
+			}
 			text = append(text, "  "+bold(line[0]+strings.Repeat(" ", 18-ansi.StringWidth(line[0])))+dim(line[1]))
 		}
 		lines = append(lines, append(text, "")[:rows]...)
@@ -288,8 +294,10 @@ func (s *screen) footer(frame, below int) []string {
 	right := "? help"
 	if s.help {
 		right = "? close help"
+	} else if s.back {
+		right = "Esc back · ? help"
 	}
-	if space := s.columns - ansi.StringWidth(left) - len(right) - 2; space > 0 {
+	if space := s.columns - ansi.StringWidth(left) - ansi.StringWidth(right) - 2; space > 0 {
 		left += strings.Repeat(" ", space) + dim(right)
 	}
 	pad := s.looks.paint(row{state: s.state}, s.columns)

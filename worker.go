@@ -105,8 +105,10 @@ func readWorker(dir string) (*worker, error) {
 func (w *worker) save() error { return writeJSON(filepath.Join(w.dir, "worker.json"), w) }
 
 // allWorkers lists the workers by name.
-func allWorkers() ([]*worker, error) {
-	entries, err := os.ReadDir(stateRoot())
+func allWorkers() ([]*worker, error) { return workersIn(stateRoot()) }
+
+func workersIn(dir string) ([]*worker, error) {
+	entries, err := os.ReadDir(dir)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
@@ -115,7 +117,7 @@ func allWorkers() ([]*worker, error) {
 		if !entry.IsDir() {
 			continue // Finder leaves files of its own.
 		}
-		w, err := readWorker(filepath.Join(stateRoot(), entry.Name()))
+		w, err := readWorker(filepath.Join(dir, entry.Name()))
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		} else if err != nil {
