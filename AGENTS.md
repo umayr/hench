@@ -8,9 +8,25 @@ This is for agents that change `hench` itself. To run workers with it, read `SKI
 
 - Leave to the agents: talking to models, running tools, managing context and deciding on permissions.
 - Leave to whoever starts the workers: planning, splitting up work and judging the results.
-- What differs between agents stays in `claude.go`, `pi.go` and `acpagent.go`. The rest reads one format, the ACP updates in `log-N.jsonl`.
+- What differs between agents stays in `internal/agent`. The rest reads one format, the ACP updates in `log-N.jsonl`.
 - There is no daemon. Each turn is a `hench _run` process that writes files, and every command and view only reads them.
 - Settings come from the user's own file, never from a project: a repository could otherwise choose what runs on the machine.
+
+## Where things are
+
+`main.go` stays at the top, so that `go install github.com/umayr/hench@latest` works. Under `internal`, each package may use those below it, never one above:
+
+| Package | What it has |
+| --- | --- |
+| `cli` | The commands, their flags and exit codes |
+| `tui` | The list, the view of a transcript, and progress in words |
+| `agent` | Running a turn with Claude, Pi or an ACP agent |
+| `transcript` | Logs, read as messages and calls |
+| `worker` | Workers on disk: turns, states, history, worktrees |
+| `config` | The user's settings |
+| `acp`, `proc`, `disk` | ACP's messages, processes, small files |
+
+A test is beside what it tests. Those at the top run hench from end to end, with the fake agents in `internal/rig`.
 
 ## Rules
 
@@ -22,10 +38,10 @@ This is for agents that change `hench` itself. To run workers with it, read `SKI
 ## Checks
 
 ```sh
-test -z "$(gofmt -l .)"
-go vet ./...
-go test ./...
+make check   # Formatting, go vet, staticcheck and the tests. `make` lists the rest.
 ```
+
+CI runs the same on every pull request. A pushed tag such as `v1.2.3` becomes a GitHub release, with programs to download; the Homebrew formula is updated by hand.
 
 The tests run hench itself against fake agents, in a home of their own, and cost no tokens. `TestRealAgents` runs real ones, and only when `HENCH_REAL` is set: ask first.
 
