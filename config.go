@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -70,6 +69,23 @@ type agentConfig struct {
 	Allow      bool           `toml:"allow,omitempty" comment:"ACP: grant what the agent asks permission for, instead of refusing."`
 }
 
+// unknownAgent is the error for an agent that's neither built in nor in the settings.
+func (c *config) unknownAgent(name string) error {
+	names := []string{"claude", "pi"}
+	for name := range c.Agents {
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return fmt.Errorf("%s is not one of: %s (add others to %s)", name, strings.Join(names, ", "), configFile())
+}
+
+// defaultBackground is what the default colours were tuned on.
+const defaultBackground = "#21222c"
+
+var colourCode = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+
 func defaultConfig() *config {
 	return &config{
 		Agent: "claude", Worktrees: ".worktree", Heavy: 2,
@@ -129,7 +145,7 @@ func (c *config) check() error {
 		return fmt.Errorf("%s: pane.close_after: %w", configFile(), err)
 	}
 	for _, colour := range []string{c.View.Running, c.View.OK, c.View.Failed, c.View.Mixed, c.View.Background, c.View.Text} {
-		if !regexp.MustCompile(`^#[0-9a-fA-F]{6}$`).MatchString(colour) {
+		if !colourCode.MatchString(colour) {
 			return fmt.Errorf("%s: %q is not a colour like #bd93f9", configFile(), colour)
 		}
 	}
@@ -150,28 +166,10 @@ func (c *config) check() error {
 			return fmt.Errorf("%s: agents.%s needs acp, the command that starts it", configFile(), name)
 		}
 	}
-	_, err := c.agent(c.Agent)
-	return err
-}
-
-func (c *config) agent(name string) (agent, error) {
-	settings := c.Agents[name]
-	switch {
-	case settings.ACP != "":
-		return acpAgent{settings}, nil
-	case name == "claude":
-		return claudeAgent{settings}, nil
-	case name == "pi":
-		return piAgent{settings}, nil
+	if c.Agent != "claude" && c.Agent != "pi" && c.Agents[c.Agent].ACP == "" {
+		return c.unknownAgent(c.Agent)
 	}
-	names := []string{"claude", "pi"}
-	for name := range c.Agents {
-		if !slices.Contains(names, name) {
-			names = append(names, name)
-		}
-	}
-	slices.Sort(names)
-	return nil, fmt.Errorf("%s is not one of: %s (add others to %s)", name, strings.Join(names, ", "), configFile())
+	return nil
 }
 
 // appID is what the Program Status Protocol allows as a program's name.
@@ -194,53 +192,6 @@ func (a agentConfig) program(usual string) string {
 	return usual
 }
 
-// finished runs the user's on_finish command.
-func (c *config) finished(w *worker, r result) error {
-	if c.OnFinish == "" {
-		return nil
-	}
-	cmd := exec.Command("/bin/sh", "-c", c.OnFinish)
-	cmd.Dir = w.dir
-	cmd.Env = append(os.Environ(), "HENCH_NAME="+w.Name, "HENCH_STATE="+r.State,
-		"HENCH_REASON="+r.Reason, "HENCH_CWD="+w.Cwd, "HENCH_DIR="+w.dir)
-	return cmd.Run()
-}
-
-// prune deletes workers that ended longer ago than keep_logs, and what's too old for the
-// history.
-func (c *config) prune() error {
-	if err := c.pruneHistory(); err != nil {
-		return err
-	}
-	if c.KeepLogs == "" {
-		return nil
-	}
-	keep, err := parseDuration(c.KeepLogs)
-	if err != nil {
-		return err
-	}
-	all, err := allWorkers()
-	if err != nil {
-		return err
-	}
-	for _, w := range all {
-		ended, err := os.Stat(w.files(w.Turn).result)
-		if errors.Is(err, fs.ErrNotExist) {
-			// It was lost, unless it's still running.
-			if busy, failed := w.busy(); failed == nil && !busy {
-				ended, err = os.Stat(w.files(w.Turn).log)
-			}
-		}
-		// One with a worktree of its own goes only when asked: there may be work in it.
-		if err == nil && w.Worktree == "" && time.Since(ended.ModTime()) > keep {
-			if err := c.remove(w); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
 var days = regexp.MustCompile(`^(\d+)d$`)
 
 // parseDuration reads Go's durations, such as 1h30m, and days, such as 14d.
@@ -254,17 +205,4 @@ func parseDuration(text string) (time.Duration, error) {
 		return 0, fmt.Errorf("%s is not a duration like 30s, 10m, 1h30m or 14d", text)
 	}
 	return d, nil
-}
-
-func expandHome(path string) string {
-	if rest, found := strings.CutPrefix(path, "~/"); found {
-		home, _ := os.UserHomeDir()
-		return filepath.Join(home, rest)
-	}
-	return path
-}
-
-func isFile(path string) bool {
-	info, err := os.Stat(path)
-	return err == nil && info.Mode().IsRegular()
 }

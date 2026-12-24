@@ -48,7 +48,7 @@ func inTerminal(command, dir string, input io.Reader, done func(out string, err 
 }
 
 // openGit shows a worker's folder in the user's git program.
-func (t toolsConfig) openGit(w *worker) tea.Cmd {
+func openGit(t toolsConfig, w *worker) tea.Cmd {
 	say := func(text string) tea.Cmd { return func() tea.Msg { return noteMsg(text) } }
 	command := t.Git
 	if command == "auto" {
@@ -128,9 +128,9 @@ func inState(w *worker) string {
 	return rel
 }
 
-// lines gives every line of the transcript as the view would show it with all of it open,
+// eachLine gives every line of the transcript as the view would show it with all of it open,
 // but not wrapped.
-func (t *transcript) lines(w *worker, each func(hit)) {
+func eachLine(t *transcript, w *worker, each func(hit)) {
 	p := painter{cwd: w.Cwd, width: 1 << 20}
 	dir := inState(w)
 	add := func(at, in int, text string) {
@@ -165,7 +165,7 @@ func (t *transcript) lines(w *worker, each func(hit)) {
 type pickedMsg struct{ hit }
 
 // pick has the user choose one of the lines in input.
-func (t toolsConfig) pick(input io.Reader) tea.Cmd {
+func pick(t toolsConfig, input io.Reader) tea.Cmd {
 	return inTerminal(t.Search, "", input, func(out string, err error) tea.Msg {
 		if h, ok := parseHit(out); ok && err == nil {
 			return pickedMsg{h}
@@ -180,15 +180,15 @@ func (t toolsConfig) pick(input io.Reader) tea.Cmd {
 }
 
 // search looks through one transcript.
-func (t toolsConfig) search(w *worker, in *transcript) tea.Cmd {
+func search(t toolsConfig, w *worker, in *transcript) tea.Cmd {
 	// All of it is read here, since the transcript may grow meanwhile.
 	var all strings.Builder
-	in.lines(w, func(h hit) { all.WriteString(h.line("")) })
-	return t.pick(strings.NewReader(all.String()))
+	eachLine(in, w, func(h hit) { all.WriteString(h.line("")) })
+	return pick(t, strings.NewReader(all.String()))
 }
 
 // searchAll looks through those of all the workers. They are read while the user types.
-func (t toolsConfig) searchAll(all []*worker) tea.Cmd {
+func searchAll(t toolsConfig, all []*worker) tea.Cmd {
 	reader, writer := io.Pipe()
 	go func() {
 		out := bufio.NewWriter(writer)
@@ -197,7 +197,7 @@ func (t toolsConfig) searchAll(all []*worker) tea.Cmd {
 			f := newFollower(w, 1, w.Turn)
 			f.log.each(f.transcript.addLine)
 			_ = f.log.file.Close()
-			f.transcript.lines(w, func(h hit) {
+			eachLine(&f.transcript, w, func(h hit) {
 				if err == nil {
 					_, err = out.WriteString(h.line(w.Name))
 				}
@@ -209,5 +209,5 @@ func (t toolsConfig) searchAll(all []*worker) tea.Cmd {
 		_ = out.Flush()
 		_ = writer.Close()
 	}()
-	return t.pick(reader)
+	return pick(t, reader)
 }

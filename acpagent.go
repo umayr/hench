@@ -123,7 +123,7 @@ func (a acpAgent) run(t *turn) result {
 	if err != nil {
 		t.complain("%s", r.Reason)
 	}
-	r.matchSchema(t.Schema)
+	matchSchema(&r, t.Schema)
 	return r
 }
 
@@ -133,7 +133,7 @@ func (c *acpClient) converse() error {
 	if err != nil {
 		return err
 	}
-	info := map[string]any{"name": "hench", "version": version}
+	info := map[string]any{"name": "hench", "version": c.turn.version}
 	var hello struct {
 		Version      int `json:"protocolVersion"`
 		Capabilities struct {

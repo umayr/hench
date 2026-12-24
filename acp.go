@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"strings"
 )
 
@@ -179,4 +180,19 @@ func decodeOutput(data string) string {
 		return ""
 	}
 	return string(text)
+}
+
+// String says how many tokens were sent and written, as `120k tokens, 93% cached`.
+func (u *usage) String() string {
+	total := u.Input + u.Output
+	text := fmt.Sprintf("%d tokens", total)
+	if total >= 10_000_000 {
+		text = fmt.Sprintf("%dM tokens", (total+500_000)/1_000_000)
+	} else if total >= 1000 {
+		text = fmt.Sprintf("%dk tokens", (total+500)/1000)
+	}
+	if u.Input > 0 {
+		text += fmt.Sprintf(", %d%% cached", u.Cached*100/u.Input)
+	}
+	return text
 }

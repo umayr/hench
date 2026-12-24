@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -14,100 +13,12 @@ import (
 	"github.com/charmbracelet/x/term"
 )
 
-// tail reads the whole lines added to a file since the last call.
-type tail struct {
-	path string
-	file *os.File
-	rest []byte
-}
-
-// each calls line for every whole line added since the last time, and says whether
-// there was one. The line is only good until it returns.
-func (t *tail) each(line func([]byte)) bool {
-	if t.file == nil {
-		file, err := os.Open(t.path)
-		if err != nil {
-			return false
-		}
-		t.file = file
-	}
-	found := false
-	buffer := make([]byte, 32<<10)
-	for {
-		n, _ := t.file.Read(buffer)
-		if n == 0 {
-			return found
-		}
-		data := buffer[:n]
-		for {
-			first, more, ended := bytes.Cut(data, []byte("\n"))
-			if !ended {
-				t.rest = append(t.rest, data...)
-				break
-			}
-			if len(t.rest) > 0 {
-				first = append(t.rest, first...)
-				t.rest = nil
-			}
-			line(first)
-			found, data = true, more
-		}
-	}
-}
-
-// follower reads a turn's log into a transcript as they grow.
-type follower struct {
-	worker     *worker
-	turn       int
-	transcript transcript
-	log        tail
-	ended      bool
-	result     result
-}
-
-// newFollower follows a turn, after the ones since first, which are over.
-func newFollower(w *worker, first, turn int) *follower {
-	f := &follower{worker: w, turn: turn, log: tail{path: w.files(turn).log}}
-	for n := first; n <= turn; n++ {
-		message, err := os.ReadFile(w.files(n).brief)
-		if n > 1 {
-			f.transcript.nextTurn(n, string(message))
-		} else if err == nil {
-			f.transcript.tell("Brief", string(message))
-		}
-		if n < turn {
-			log := tail{path: w.files(n).log}
-			log.each(f.transcript.addLine)
-			_ = log.file.Close()
-		}
-	}
-	return f
-}
-
-// poll reads what's new. It reports whether anything changed.
-func (f *follower) poll() (bool, error) {
-	if f.ended {
-		return false, nil
-	}
-	// Asked first, so that everything written before the end is read below.
-	r, err := f.worker.status(f.turn)
-	if err != nil {
-		return false, err
-	}
-	changed := f.log.each(f.transcript.addLine)
-	if r.State != "running" {
-		f.ended, f.result = true, r
-		f.transcript.end()
-	}
-	return f.ended || changed, nil
-}
-
 // view shows a turn in this terminal until it's over and closed, or closed earlier.
 // Without a terminal it waits for the end and prints the turn.
 func view(w *worker, first, turn int, c *config) error {
 	f := newFollower(w, first, turn)
 	title := header(w, turn)
-	l := c.View.looks()
+	l := looksOf(c.View)
 	columns := 80
 	if onTerminal() {
 		m := newModel(f, title, c)
@@ -145,9 +56,6 @@ func view(w *worker, first, turn int, c *config) error {
 	return nil
 }
 
-// How often files are looked at while waiting. Each look is a few system calls.
-const pollEvery = 250 * time.Millisecond
-
 type (
 	pollMsg struct{}
 	spinMsg struct{}
@@ -179,7 +87,7 @@ type model struct {
 
 func newModel(f *follower, title string, c *config) *model {
 	return &model{
-		follower: f, screen: newScreen(&f.transcript, c.View.looks(), f.worker.Cwd, title),
+		follower: f, screen: newScreen(&f.transcript, looksOf(c.View), f.worker.Cwd, title),
 		spin: time.Duration(c.View.SpinnerMS) * time.Millisecond, program: ownName(), app: c.app(f.worker.Agent),
 		touched: now(), tools: c.Tools,
 	}
@@ -299,9 +207,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "y":
 			return m, copyCmd(m.report())
 		case "d":
-			return m, m.tools.openGit(m.follower.worker)
+			return m, openGit(m.tools, m.follower.worker)
 		case "/":
-			return m, m.tools.search(m.follower.worker, &m.follower.transcript)
+			return m, search(m.tools, m.follower.worker, &m.follower.transcript)
 		case "ctrl+c":
 			if m.follower.ended {
 				return m.close()
@@ -350,22 +258,22 @@ func (m *model) poll() tea.Cmd {
 // end shows how the turn ended. A question that was answered since no longer waits.
 func (m *model) end() {
 	r := m.follower.result
-	m.screen.status, m.screen.state = footer(r), r.state()
-	if r.State == "asking" && m.follower.worker.answered(m.follower.turn) {
+	m.screen.status, m.screen.state = footer(r), outcome(r)
+	if r.State == stateAsking && m.follower.worker.answered(m.follower.turn) {
 		m.screen.status, m.screen.state, m.drawn = bold(green("✓ answered")), succeeded, nil
 	}
 }
 
-// state is what colours a turn that ended so, or still runs.
-func (r result) state() state {
+// outcome is what colours a turn that ended so, or still runs.
+func outcome(r result) state {
 	switch {
-	case r.State == "running":
+	case r.State == stateRunning:
 		return running
-	case r.State == "asking":
+	case r.State == stateAsking:
 		return asking
 	case r.OK:
 		return succeeded
-	case r.State == "stopped":
+	case r.State == stateStopped:
 		return stopped
 	}
 	return failed
@@ -412,11 +320,11 @@ func (m *model) message() string {
 		if call := t.current(); call != nil {
 			return m.screen.painter().step(call)
 		}
-	case r.State == "stopped":
+	case r.State == stateStopped:
 		return "stopped"
-	case r.State == "asking" && m.screen.state == succeeded:
+	case r.State == stateAsking && m.screen.state == succeeded:
 		return "Answered"
-	case r.State == "asking":
+	case r.State == stateAsking:
 		return oneLine(ansi.Strip(inline(r.Question)), 160)
 	case !r.OK:
 		return oneLine(r.Reason, 160)
@@ -466,3 +374,5 @@ func (m *model) View() tea.View {
 	m.drawn = &v
 	return v
 }
+
+func onTerminal() bool { return term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd()) }

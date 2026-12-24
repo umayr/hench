@@ -76,7 +76,7 @@ func TestGitProgramIsTheUsersOrTheFirstThatIsInstalled(t *testing.T) {
 	w := &worker{Name: "x", Cwd: cwd}
 	open := func(git string) (string, tea.Msg) {
 		_ = os.Remove(seen)
-		msg := perform(t, toolsConfig{Git: git}.openGit(w))
+		msg := perform(t, openGit(toolsConfig{Git: git}, w))
 		ran, _ := os.ReadFile(seen)
 		return strings.TrimSpace(string(ran)), msg
 	}
@@ -123,7 +123,7 @@ func TestEveryLineOfATranscriptCanBeSearched(t *testing.T) {
 		use("2", "Edit", object{"file_path": "/w/app/a.go", "old_string": "old", "new_string": "new"}), text("Done."))
 	w := &worker{Name: "x", Cwd: "/w/app", dir: filepath.Join(stateRoot(), "x")}
 	var lines []string
-	turn.lines(w, func(h hit) { lines = append(lines, h.line("")) })
+	eachLine(turn, w, func(h hit) { lines = append(lines, h.line("")) })
 	same(t, lines,
 		"x:0:-1\tFix it\n", "x:0:-1\t• the port\n",
 		"x:1:-1\tLooking here.\n",
@@ -177,7 +177,7 @@ func TestSearchProgramPicksTheLine(t *testing.T) {
 	turn := turnOf(text("Hello."), bash("1", "ls"), answered("1", "needle"))
 	w := &worker{Name: "x", Cwd: "/", dir: filepath.Join(stateRoot(), "x")}
 	program(t, bin, "finder", `grep "$1"`)
-	search := func(command string) tea.Msg { return perform(t, toolsConfig{Search: command}.search(w, turn)) }
+	search := func(command string) tea.Msg { return perform(t, search(toolsConfig{Search: command}, w, turn)) }
 	equal(t, search("finder needle"), tea.Msg(pickedMsg{hit{"x", 0, 0, "needle"}}))
 	equal(t, search("finder nothing"), tea.Msg(noteMsg("")))
 	equal(t, search("exit 130"), tea.Msg(noteMsg("")))
@@ -194,10 +194,10 @@ func TestDefaultSearchWorksWithFzf(t *testing.T) {
 	turn := turnOf(text("Hello."), bash("1", "ls"), answered("1", "a needle\nx:1"))
 	w := &worker{Name: "x", Cwd: "/", dir: filepath.Join(stateRoot(), "x")}
 	command := defaultConfig().Tools.Search
-	equal(t, perform(t, toolsConfig{Search: command + " --filter needle"}.search(w, turn)), tea.Msg(pickedMsg{hit{"x", 0, 0, "a needle"}}))
+	equal(t, perform(t, search(toolsConfig{Search: command + " --filter needle"}, w, turn)), tea.Msg(pickedMsg{hit{"x", 0, 0, "a needle"}}))
 	// The ids aren't searched, and letters apart don't match.
-	equal(t, perform(t, toolsConfig{Search: command + " --filter x:0"}.search(w, turn)), tea.Msg(noteMsg("")))
-	equal(t, perform(t, toolsConfig{Search: command + " --filter ndl"}.search(w, turn)), tea.Msg(noteMsg("")))
+	equal(t, perform(t, search(toolsConfig{Search: command + " --filter x:0"}, w, turn)), tea.Msg(noteMsg("")))
+	equal(t, perform(t, search(toolsConfig{Search: command + " --filter ndl"}, w, turn)), tea.Msg(noteMsg("")))
 }
 
 func TestSearchOfAllWorkersOpensTheOneWithTheLine(t *testing.T) {

@@ -181,3 +181,29 @@ func (w *worker) removeWorktree() error {
 	_, err := git(w.Repo, "branch", "-q", "-D", w.Branch)
 	return err
 }
+
+// checkUnsaved fails when deleting the workers would lose any work.
+func checkUnsaved(all []*worker, ignoredToo bool) error {
+	for _, w := range all {
+		left, err := w.unsaved(ignoredToo, all)
+		switch {
+		case errors.Is(err, errIgnored):
+			return fmt.Errorf("%s has %s; nothing was deleted. Copy what's needed, then use --ignored to delete them", w.Name, left)
+		case err != nil:
+			return err
+		case left != "":
+			return fmt.Errorf("%s has %s; nothing was deleted. Merge or push it, or use --keep-worktree", w.Name, left)
+		}
+	}
+	return nil
+}
+
+// delete removes the worker and, unless it's to be kept, its worktree. Ask checkUnsaved first.
+func (w *worker) delete(c *config, keepWorktree bool) error {
+	if !keepWorktree {
+		if err := w.removeWorktree(); err != nil {
+			return err
+		}
+	}
+	return w.remove(c)
+}

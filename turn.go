@@ -22,18 +22,11 @@ import (
 // How long an agent gets to stop on its own before it's killed.
 const agentPatience = 10 * time.Second
 
-// agent is a kind of coding agent: how to run a turn with it.
-type agent interface {
-	// prepare fills in the worker's model, and refuses what the agent can't do.
-	prepare(w *worker) error
-	// run does one turn and says how it ended.
-	run(t *turn) result
-}
-
 // turn is one run of an agent, as the process that owns it sees it.
 type turn struct {
 	*worker
 	files            turnFiles
+	version          string // Hench's own, for the agents that ask.
 	log, raw, errors *os.File
 	// Closed when someone asks the turn to stop.
 	stop chan struct{}
@@ -49,12 +42,12 @@ type turn struct {
 
 // superviseTurn runs a turn from start to result. It is the whole life of a
 // `hench _run` process; panes and commands only read the files it writes.
-func superviseTurn(dir string, number int) error {
+func superviseTurn(dir string, number int, version string) error {
 	w, err := readWorker(dir)
 	if err != nil {
 		return err
 	}
-	t := &turn{worker: w, files: w.files(number), stop: make(chan struct{})}
+	t := &turn{worker: w, files: w.files(number), version: version, stop: make(chan struct{})}
 	t.family.file = t.files.family
 	// Opened only once, so a turn can't run twice.
 	if t.log, err = os.OpenFile(t.files.log, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600); err != nil {
@@ -89,15 +82,15 @@ func superviseTurn(dir string, number int) error {
 	}()
 
 	began := time.Now()
-	config, err := loadConfig()
+	settings, err := loadConfig()
 	var r result
 	if err == nil {
 		var a agent
-		if a, err = config.agent(w.Agent); err == nil {
+		if a, err = newAgent(settings, w.Agent); err == nil {
 			err = t.catchUp()
 		}
 		if err == nil {
-			err = t.explain()
+			err = t.explain(settings)
 		}
 		if err == nil {
 			t.emit(stateUpdate("running", "", nil))
@@ -114,15 +107,15 @@ func superviseTurn(dir string, number int) error {
 	}
 	switch {
 	case r.Question != "":
-		r.OK, r.State, r.Reason = false, "asking", "needs an answer"
+		r.OK, r.State, r.Reason = false, stateAsking, "needs an answer"
 	case r.OK:
-		r.State, r.Reason = "finished", "finished"
+		r.State, r.Reason = stateFinished, "finished"
 	case t.tooLong.Load():
-		r.State, r.Reason = "failed", "reached its limit of "+w.Limit
+		r.State, r.Reason = stateFailed, "reached its limit of "+w.Limit
 	case t.stopped():
-		r.State, r.Reason = "stopped", "stopped"
+		r.State, r.Reason = stateStopped, "stopped"
 	default:
-		r.State = "failed"
+		r.State = stateFailed
 	}
 	if r.Denied == nil {
 		r.Denied = []string{}
@@ -130,7 +123,7 @@ func superviseTurn(dir string, number int) error {
 	if err := writeJSON(t.files.result, r); err != nil {
 		return err
 	}
-	if err := config.finished(w, r); err != nil {
+	if err := runOnFinish(settings, w, r); err != nil {
 		fmt.Fprintf(t.errors, "hench: on_finish: %v\n", err)
 	}
 	return nil
@@ -141,7 +134,7 @@ func superviseTurn(dir string, number int) error {
 // there may be no session to resume, so this turn starts one.
 func (t *turn) catchUp() error {
 	last := t.Turn - 1
-	for last > 0 && !t.heard(last) {
+	for last > 0 && !heard(t.worker, last) {
 		last--
 	}
 	t.fresh = last == 0
@@ -168,19 +161,19 @@ func (t *turn) catchUp() error {
 }
 
 // heard says whether the agent did or said anything in a turn.
-func (w *worker) heard(turn int) bool {
+func heard(w *worker, turn int) bool {
 	r, _ := w.status(turn)
-	heard := r.OK || r.State == "asking" || r.State == "failed" && r.Report != ""
+	found := r.OK || r.State == stateAsking || r.State == stateFailed && r.Report != ""
 	log := tail{path: w.files(turn).log}
 	log.each(func(line []byte) {
 		var n notification
 		var u update
-		if !heard && json.Unmarshal(line, &n) == nil && json.Unmarshal(n.Params.Update, &u) == nil {
-			heard = strings.HasPrefix(u.Kind, "agent_") || strings.HasPrefix(u.Kind, "tool_call")
+		if !found && json.Unmarshal(line, &n) == nil && json.Unmarshal(n.Params.Update, &u) == nil {
+			found = strings.HasPrefix(u.Kind, "agent_") || strings.HasPrefix(u.Kind, "tool_call")
 		}
 	})
 	_ = log.file.Close()
-	return heard
+	return found
 }
 
 func (t *turn) stopped() bool {
@@ -344,47 +337,14 @@ func (w *lineWriter) flush() {
 	}
 }
 
-// What a Claude session or a terminal tells its children about itself. A worker
-// isn't part of the lead's session, and its hooks mustn't report as the lead's pane.
-var (
-	notInherited = regexp.MustCompile(`^(CLAUDECODE|CLAUDE_PID|CLAUDE_EFFORT|CLAUDE_CODE_.*|AI_AGENT|REX_BLOCK|OSC7577_TOKEN|HC_TERMINAL_ID|TMUX|TMUX_PANE|HENCH_HEAVY)$`)
-	inherited    = regexp.MustCompile(`^CLAUDE_CODE_(USE_|OAUTH_)`)
-)
-
-func workerEnv() []string {
-	var env []string
-	for _, entry := range os.Environ() {
-		name, _, _ := strings.Cut(entry, "=")
-		if !notInherited.MatchString(name) || inherited.MatchString(name) {
-			env = append(env, entry)
-		}
+// runOnFinish runs the user's on_finish command.
+func runOnFinish(c *config, w *worker, r result) error {
+	if c.OnFinish == "" {
+		return nil
 	}
-	return env
-}
-
-// launch starts the process that runs the worker's current turn, whose brief is
-// already in place. That process outlives this one.
-func (w *worker) launch() error {
-	// Until its process is recorded, a turn counts as starting for as long as its brief
-	// is new. Making the worktree may have taken a while.
-	now := time.Now()
-	if err := os.Chtimes(w.files(w.Turn).brief, now, now); err != nil {
-		return err
-	}
-	if err := w.save(); err != nil {
-		return err
-	}
-	self, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	cmd := exec.Command(self, "_run", w.dir, strconv.Itoa(w.Turn))
+	cmd := exec.Command("/bin/sh", "-c", c.OnFinish)
 	cmd.Dir = w.dir
-	cmd.Env = workerEnv()
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	_ = recordProcess(w.files(w.Turn).run, cmd.Process.Pid)
-	return cmd.Process.Release()
+	cmd.Env = append(os.Environ(), "HENCH_NAME="+w.Name, "HENCH_STATE="+string(r.State),
+		"HENCH_REASON="+r.Reason, "HENCH_CWD="+w.Cwd, "HENCH_DIR="+w.dir)
+	return cmd.Run()
 }

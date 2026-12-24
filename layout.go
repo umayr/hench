@@ -167,8 +167,6 @@ type look struct {
 
 type looks map[state]look
 
-const defaultBackground = "#21222c"
-
 // The default colours' backgrounds on the default one, tuned by eye.
 var backs = map[string][3]int{
 	"#bd93f9": {51, 45, 70}, "#50fa7b": {34, 56, 44}, "#ff5555": {58, 34, 40}, "#ffb86c": {58, 46, 34},
@@ -180,7 +178,7 @@ func rgb(colour string) [3]int {
 	return [3]int{int(value >> 16), int(value >> 8 & 255), int(value & 255)}
 }
 
-func (v viewConfig) looks() looks {
+func looksOf(v viewConfig) looks {
 	code := func(c [3]int) string { return fmt.Sprintf("2;%d;%d;%d", c[0], c[1], c[2]) }
 	backdrop, text := rgb(v.Background), "38;"+code(rgb(v.Text))
 	tinted := func(mark, colour string) look {
@@ -493,8 +491,6 @@ func (p painter) toldRows(i *item) []row {
 	return rows
 }
 
-func (i *item) isMessage() bool { return !i.isCall && len(i.calls) == 0 && i.told == "" }
-
 // rows are the lines of one item.
 func (p painter) rows(i *item) []row {
 	p.width = max(30, p.width)
@@ -582,9 +578,9 @@ func footer(r result) string {
 	text := red("✗ failed" + took + ": " + clean(r.Reason))
 	if r.OK {
 		text = green("✓ " + r.Reason + took)
-	} else if r.State == "asking" {
+	} else if r.State == stateAsking {
 		text = yellow("? " + r.Reason)
-	} else if r.State == "stopped" {
+	} else if r.State == stateStopped {
 		text = "■ stopped" + took
 	}
 	if r.Usage != nil && r.Usage.Input > 0 {

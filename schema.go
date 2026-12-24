@@ -28,7 +28,7 @@ func withSchema(brief string, schema json.RawMessage) string {
 
 // matchSchema finds the JSON in an agent's last message and checks it. It fails the
 // result when there is none that fits.
-func (r *result) matchSchema(schema json.RawMessage) {
+func matchSchema(r *result, schema json.RawMessage) {
 	if schema == nil || !r.OK {
 		return
 	}
@@ -49,4 +49,10 @@ func (r *result) matchSchema(schema json.RawMessage) {
 		return
 	}
 	r.Data = json.RawMessage(text)
+}
+
+// checkSchema fails for what isn't a JSON Schema.
+func checkSchema(schema json.RawMessage) error {
+	_, err := compileSchema(schema)
+	return err
 }

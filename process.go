@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -101,4 +102,31 @@ func (f *family) kill() {
 	for deadline := time.Now().Add(time.Second); f.alive() && time.Now().Before(deadline); {
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+// recordProcess notes which process does a job. A pid and a start time are never
+// reused together.
+func recordProcess(file string, pid int) error {
+	return replaceFile(file, fmt.Appendf(nil, "%d %d\n", pid, startTime(pid)))
+}
+
+// recordedProcess is the pid in a file written by recordProcess, or 0 when that
+// process is gone.
+func recordedProcess(file string) int {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return 0
+	}
+	first, second, _ := strings.Cut(strings.TrimSpace(string(data)), " ")
+	pid, _ := strconv.Atoi(first)
+	started, _ := strconv.ParseInt(second, 10, 64)
+	if pid <= 0 || started == 0 || startTime(pid) != started {
+		return 0
+	}
+	return pid
+}
+
+// quote makes text one word for the shell.
+func quote(text string) string {
+	return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'"
 }

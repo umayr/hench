@@ -14,7 +14,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-var testLooks = defaultConfig().View.looks()
+var testLooks = looksOf(defaultConfig().View)
 
 // turnOf is a transcript of Claude's events.
 func turnOf(events ...any) *transcript {
@@ -145,10 +145,10 @@ func TestRowKeepsItsBackgroundToTheEdge(t *testing.T) {
 
 func TestColoursAreTheUsers(t *testing.T) {
 	v := defaultConfig().View
-	equal(t, v.looks()[running], look{"●", "38;2;189;147;249", "48;2;51;45;70", "38;2;248;248;242"})
-	equal(t, v.looks()[stopped].back, "48;2;33;34;44")
+	equal(t, looksOf(v)[running], look{"●", "38;2;189;147;249", "48;2;51;45;70", "38;2;248;248;242"})
+	equal(t, looksOf(v)[stopped].back, "48;2;33;34;44")
 	v.Background, v.Text = "#ffffff", "#000000"
-	light := v.looks()
+	light := looksOf(v)
 	// The default colours' own backgrounds are for the dark one.
 	equal(t, light[running], look{"●", "38;2;189;147;249", "48;2;248;243;255", "38;2;0;0;0"})
 	equal(t, light.paint(row{text: "a" + red("b"), state: stopped}, 3),
@@ -520,7 +520,7 @@ func TestReportMayHoldBackticks(t *testing.T) {
 	object := "{\"s\":\"use ```go\\nx``` here\"}"
 	for _, report := range []string{object, "```json\n" + object + "\n```", "Here:\n```\n" + object + "\n```\nDone."} {
 		r := result{OK: true, Report: report}
-		r.matchSchema(schema)
+		matchSchema(&r, schema)
 		equal(t, string(r.Data), object)
 	}
 }
@@ -529,7 +529,7 @@ func TestViewStaysOnceItsWorkerIsDeleted(t *testing.T) {
 	for state, shown := range map[string]tea.ProgramState{"finished": tea.ProgramStateDone, "asking": tea.ProgramStateIdle} {
 		w := &worker{Name: "x", Turn: 1, dir: t.TempDir()}
 		_ = os.WriteFile(w.files(1).log, nil, 0o600)
-		_ = writeJSON(w.files(1).result, result{OK: state == "finished", State: state, Reason: state, Question: "Which?"})
+		_ = writeJSON(w.files(1).result, result{OK: state == "finished", State: workerState(state), Reason: state, Question: "Which?"})
 		f := newFollower(w, 1, 1)
 		claudeEvents(&f.transcript, text("All done."))
 		m := &model{follower: f, screen: newScreen(&f.transcript, testLooks, "/", "title"), program: "hench"}
@@ -562,7 +562,7 @@ func TestViewClosesOnceItsTurnIsLongOver(t *testing.T) {
 	} {
 		w := &worker{Name: "x", Turn: 1, dir: t.TempDir()}
 		_ = os.WriteFile(w.files(1).log, nil, 0o600)
-		_ = writeJSON(w.files(1).result, result{OK: each.ok, State: each.state})
+		_ = writeJSON(w.files(1).result, result{OK: each.ok, State: workerState(each.state)})
 		if each.resumed {
 			_ = os.WriteFile(w.files(2).brief, nil, 0o600)
 		}

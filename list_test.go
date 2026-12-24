@@ -246,7 +246,7 @@ func TestBrowserKeepsItsPlaceAsWorkersComeAndGo(t *testing.T) {
 	b.press("down", "down")
 	matches(t, shownBy(b), `› ✗ broken`)
 	c := &config{History: "30d"}
-	if err := c.remove(b.entries[0].worker); err != nil {
+	if err := b.entries[0].worker.remove(c); err != nil {
 		t.Fatal(err)
 	}
 	_, next := b.Update(refreshMsg{})

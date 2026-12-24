@@ -120,7 +120,7 @@ func (p piAgent) run(t *turn) result {
 	reader := &piReader{emit: t.emit}
 	// On SIGINT, Pi exits but leaves the command it was running behind.
 	r := reader.outcome(t.stream(cmd, syscall.SIGTERM, reader.read))
-	r.matchSchema(t.Schema)
+	matchSchema(&r, t.Schema)
 	return r
 }
 

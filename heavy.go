@@ -18,10 +18,6 @@ import (
 // inside another doesn't wait for a second.
 const underHeavy = "HENCH_HEAVY"
 
-// howToHeavy is sent with a worker's first brief. Workers don't see each other, so
-// each would otherwise use the machine as if it were alone.
-const howToHeavy = `Others share this machine. Put ` + "`%s heavy`" + ` in front of every command that builds, compiles, tests or runs a browser, small ones too, such as ` + "`%[1]s heavy go test ./...`" + `. It waits until few enough run, so give such a command the longest timeout you can.`
-
 type heavyCmd struct {
 	Command []string `arg:"" passthrough:"" name:"command" help:"The command and its arguments."`
 }

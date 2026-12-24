@@ -388,3 +388,5 @@ func (i *item) command() string {
 	}
 	return i.terminal.command
 }
+
+func (i *item) isMessage() bool { return !i.isCall && len(i.calls) == 0 && i.told == "" }

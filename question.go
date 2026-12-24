@@ -12,7 +12,7 @@ import (
 const howToAsk = `No one is at the keyboard. If you can't finish without a decision or a fact that only whoever wrote this has, do what you can without it, then end your last message with a line that starts with "QUESTION:" and asks for it. The answer comes as your next message.`
 
 // explain adds to a worker's first brief what every worker needs to know.
-func (t *turn) explain() error {
+func (t *turn) explain(c *config) error {
 	if !t.fresh {
 		return nil
 	}
@@ -20,9 +20,7 @@ func (t *turn) explain() error {
 	if t.Schema == nil {
 		more = "\n\n" + howToAsk
 	}
-	if c, err := loadConfig(); err != nil {
-		return err
-	} else if c.Heavy > 0 {
+	if c.Heavy > 0 {
 		self, err := os.Executable()
 		if err != nil {
 			return err
@@ -52,5 +50,6 @@ func questionIn(report string) string {
 	return strings.TrimSpace(report[all[len(all)-1][1]:])
 }
 
-// answered says whether the worker was sent a message after this turn.
-func (w *worker) answered(turn int) bool { return isFile(w.files(turn + 1).brief) }
+// howToHeavy is sent with a worker's first brief. Workers don't see each other, so
+// each would otherwise use the machine as if it were alone.
+const howToHeavy = `Others share this machine. Put ` + "`%s heavy`" + ` in front of every command that builds, compiles, tests or runs a browser, small ones too, such as ` + "`%[1]s heavy go test ./...`" + `. It waits until few enough run, so give such a command the longest timeout you can.`

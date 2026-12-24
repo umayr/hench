@@ -11,7 +11,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/charmbracelet/x/term"
 )
 
 // entry is a worker in the list.
@@ -46,7 +45,7 @@ func newEntry(w *worker, deleted bool) (*entry, error) {
 	}
 	files := w.files(w.Turn)
 	e := &entry{
-		worker: w, state: r.state(), took: time.Duration(r.DurationMS) * time.Millisecond,
+		worker: w, state: outcome(r), took: time.Duration(r.DurationMS) * time.Millisecond,
 		about: firstLine(r.Report), deleted: deleted,
 	}
 	e.model, e.folder = place(w)
@@ -221,7 +220,7 @@ const refreshEvery = 2 * time.Second
 
 func newBrowser(c *config) *browser {
 	return &browser{
-		config: c, looks: c.View.looks(), columns: 80, rows: 24, pressed: -1,
+		config: c, looks: looksOf(c.View), columns: 80, rows: 24, pressed: -1,
 		spin: time.Duration(c.View.SpinnerMS) * time.Millisecond,
 	}
 }
@@ -440,14 +439,14 @@ func (b *browser) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		for _, e := range b.entries {
 			all = append(all, e.worker)
 		}
-		return b, b.config.Tools.searchAll(all)
+		return b, searchAll(b.config.Tools, all)
 	case name == "ctrl+r" && on != nil:
 		b.reply = true
 		return b.open(on)
 	case name == "ctrl+x" && on != nil:
 		b.confirm, b.stops = on, on.runs()
 	case name == "ctrl+d" && on != nil:
-		return b, b.config.Tools.openGit(on.worker)
+		return b, openGit(b.config.Tools, on.worker)
 	case name == "ctrl+y" && on != nil:
 		return b, copyCmd(b.report(on))
 	case name == "ctrl+c", b.filter == "" && (name == "q" || name == "esc"):
@@ -517,10 +516,10 @@ func (b *browser) end(e *entry) tea.Cmd {
 			return err
 		}
 		// As hench rm does, it keeps work that's nowhere else.
-		if err := (rmCmd{}).check([]*worker{w}); err != nil {
+		if err := checkUnsaved([]*worker{w}, false); err != nil {
 			return err
 		}
-		return rmCmd{}.delete(w, b.config)
+		return w.delete(b.config, false)
 	}
 	return func() tea.Msg {
 		if err := do(); err != nil {
@@ -862,13 +861,12 @@ func (b *browser) View() tea.View {
 	return *b.drawn
 }
 
-type browseCmd struct{}
-
-func (browseCmd) Run(c *config) error {
+// browse shows the list of workers, and the transcript of each that is chosen, until it's closed.
+func browse(c *config) error {
 	if !onTerminal() {
 		return errors.New("browse needs a terminal; hench list prints the workers")
 	}
-	if err := c.pruneHistory(); err != nil {
+	if err := pruneHistory(c); err != nil {
 		return err
 	}
 	b := newBrowser(c)
@@ -908,5 +906,3 @@ func (browseCmd) Run(c *config) error {
 		}
 	}
 }
-
-func onTerminal() bool { return term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd()) }

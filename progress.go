@@ -1,0 +1,115 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+	"time"
+)
+
+// progress sums up a turn from its log, short enough for a lead to ask for often.
+type progress struct {
+	Name    string      `json:"name"`
+	Turn    int         `json:"turn"`
+	State   workerState `json:"state"`
+	Reason  string      `json:"reason"`
+	TookMS  int64       `json:"took_ms"`
+	QuietMS int64       `json:"quiet_ms,omitempty"` // Since the agent last did or said anything.
+	Calls   int         `json:"calls"`
+	Failed  int         `json:"failed"`
+	Now     string      `json:"now,omitempty"`
+	NowMS   int64       `json:"now_ms,omitempty"`
+	Message string      `json:"last_message,omitempty"`
+	Asks    string      `json:"question,omitempty"`
+	Usage   *usage      `json:"usage,omitempty"`
+}
+
+func progressOf(w *worker) (progress, error) {
+	// Asked first, so that the log is complete when the turn has ended.
+	r, err := w.status(w.Turn)
+	if err != nil {
+		return progress{}, err
+	}
+	p := progress{Name: w.Name, Turn: w.Turn, State: r.State, Reason: r.Reason, TookMS: r.DurationMS, Usage: r.Usage, Asks: r.Question}
+	seen := newWatch(w)
+	seen.read()
+	t, first, last := &seen.transcript, seen.first, seen.last
+	if r.State != stateRunning {
+		t.end()
+	}
+	now := time.Now().UnixMilli()
+	for call := range t.eachCall() {
+		p.Calls++
+		if call.state() == failed {
+			p.Failed++
+		}
+	}
+	p.Message = oneLine(t.lastMessage(), 300)
+	if r.State != stateRunning || first == 0 {
+		return p, nil
+	}
+	p.TookMS, p.QuietMS = now-first, now-last
+	if current := t.current(); current != nil {
+		p.Now = painter{cwd: w.Cwd}.step(current)
+		p.NowMS = now - seen.began[current]
+	}
+	return p, nil
+}
+
+func (p progress) String() string {
+	ms := func(n int64) string { return shortTime(time.Duration(n) * time.Millisecond) }
+	head := fmt.Sprintf("%s: %s", p.Name, p.Reason)
+	if p.State == stateRunning {
+		head = fmt.Sprintf("%s: running for %s", p.Name, ms(p.TookMS))
+	} else if p.State == stateAsking {
+		head += " after " + ms(p.TookMS)
+	} else if p.TookMS > 0 {
+		head += " in " + ms(p.TookMS)
+	}
+	if p.Calls > 0 {
+		head += fmt.Sprintf(" · %d tool call", p.Calls)
+		if p.Calls > 1 {
+			head += "s"
+		}
+		if p.Failed > 0 {
+			head += fmt.Sprintf(", %d failed", p.Failed)
+		}
+	}
+	if p.Usage != nil {
+		head += " · " + p.Usage.String()
+	}
+	lines := []string{head}
+	if p.Now != "" {
+		lines = append(lines, fmt.Sprintf("now, for %s: %s", ms(p.NowMS), p.Now))
+	} else if p.State == stateRunning {
+		lines = append(lines, "now: thinking, quiet for "+ms(p.QuietMS))
+	}
+	if p.Asks != "" {
+		lines = append(lines, "question: "+oneLine(p.Asks, 300))
+	} else if p.Message != "" {
+		lines = append(lines, "last message: "+p.Message)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// count is a number in five columns at most, as `950`, `120k`, `9.1M` or `214M`.
+func count(n int64) string {
+	switch {
+	case n < 1000:
+		return fmt.Sprint(n)
+	case n < 999_500:
+		return fmt.Sprintf("%dk", (n+500)/1000)
+	case n < 9_950_000:
+		return fmt.Sprintf("%.1fM", float64(n)/1e6)
+	}
+	return fmt.Sprintf("%dM", (n+500_000)/1_000_000)
+}
+
+// step names a call and what it does.
+func (p painter) step(call *item) string {
+	return oneLine(strings.TrimSuffix(toolName(call.name)+": "+p.about(call), ": "), 160)
+}
+
+// oneLine is text on one line, for a terminal or a list to show.
+func oneLine(text string, width int) string {
+	return cut(strings.TrimSpace(spaces.ReplaceAllString(clean(text), " ")), width)
+}
