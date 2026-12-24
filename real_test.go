@@ -7,6 +7,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/umayr/hench/internal/agent"
+	"github.com/umayr/hench/internal/cli"
+	"github.com/umayr/hench/internal/rig"
+	"github.com/umayr/hench/internal/tui"
+	"github.com/umayr/hench/internal/worker"
 )
 
 // TestRealAgents runs the agents themselves, which the other tests only imitate, to
@@ -44,17 +50,17 @@ func TestRealAgents(t *testing.T) {
 			}
 			run(t, "Run `echo $((6*7))` in a shell. Then you need my cat's name to finish, which no file says, so ask me for it.", 0, start...)
 			t.Cleanup(func() { run(t, "", 0, "stop", agent) })
-			run(t, "", exitAsking, "wait", agent, "--for", "4m")
-			var p progress
+			run(t, "", cli.ExitAsking, "wait", agent, "--for", "4m")
+			var p tui.Progress
 			if err := json.Unmarshal([]byte(run(t, "", 0, "status", agent, "--json")), &p); err != nil {
 				t.Fatal(err)
 			}
 			t.Log(p)
-			equal(t, p.Calls > 0 && p.Failed == 0, true)
-			equal(t, p.Usage != nil && p.Usage.Output > 0, true)
+			rig.Equal(t, p.Calls > 0 && p.Failed == 0, true)
+			rig.Equal(t, p.Usage != nil && p.Usage.Output > 0, true)
 			run(t, "Mittens. Now reply with only the command's output and the name.", 0, "resume", agent, "--no-pane")
 			run(t, "", 0, "wait", agent, "--for", "4m")
-			matches(t, run(t, "", 0, "report", agent), `(?s)42.*Mittens`)
+			rig.Matches(t, run(t, "", 0, "report", agent), `(?s)42.*Mittens`)
 			if agent == "claude" {
 				checkClaudeTools(t, agent)
 			}
@@ -65,18 +71,18 @@ func TestRealAgents(t *testing.T) {
 // checkClaudeTools finds a tool that Claude renamed or dropped: it ignores names it
 // doesn't know.
 func checkClaudeTools(t *testing.T, name string) {
-	w, err := loadWorker(name)
+	w, err := worker.Load(name)
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, _ := os.ReadFile(w.files(1).raw)
+	data, _ := os.ReadFile(w.Files(1).Raw)
 	for line := range strings.Lines(string(data)) {
 		var event struct {
 			Subtype string
 			Tools   []string
 		}
 		if json.Unmarshal([]byte(line), &event) == nil && event.Subtype == "init" {
-			for _, tool := range strings.Split(claudeTools, ",") {
+			for _, tool := range strings.Split(agent.ClaudeTools, ",") {
 				if !slices.Contains(event.Tools, tool) {
 					t.Errorf("Claude has no tool %s; it has %v", tool, event.Tools)
 				}

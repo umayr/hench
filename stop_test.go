@@ -1,0 +1,133 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/umayr/hench/internal/cli"
+	"github.com/umayr/hench/internal/proc"
+	"github.com/umayr/hench/internal/rig"
+)
+
+func TestRunningWorkerCannotBeResumedOrRemovedUntilStopped(t *testing.T) {
+	r := rig.New(t)
+	r.OK("one", "start", "done")
+	r.OK("hold", "start", "parser")
+	waited := r.Run("", "wait", "parser", "--for", "900ms", "--json")
+	rig.Equal(t, waited.Code, 124)
+	rig.Matches(t, waited.Out, `"state":"running"`)
+	rig.Matches(t, r.Run("two", "resume", "parser").Err, "still running")
+	rig.Matches(t, r.Run("", "rm", "done", "parser").Err, "still running")
+	r.OK("", "report", "done")
+	rig.Matches(t, r.OK("", "list"), `done +finished +turn 1  claude  sonnet  \S+\nparser +running`)
+
+	rig.Until(t, "the agent", func() bool { return len(r.Read("calls")) > 0 && strings.Contains(r.Read("calls"), `"hold"`) })
+	rig.Equal(t, r.OK("", "stop", "parser"), "parser: stopped\n")
+	rig.Equal(t, r.Run("", "wait", "parser").Code, 1)
+	r.OK("two", "resume", "parser")
+	r.OK("", "wait", "parser")
+	rig.Equal(t, r.OK("", "report", "parser"), "did hold\n\ntwo\n")
+	r.OK("", "rm", "done", "parser")
+	if _, err := os.Stat(r.Dir); err == nil {
+		t.Fatal("still there")
+	}
+	rig.Matches(t, r.Run("", "rm", "..").Err, "NAME must be")
+	rig.Matches(t, r.Run("", "rm", "nobody").Err, "no worker named")
+}
+
+func TestStopKillsAnAgentThatDoesNotListen(t *testing.T) {
+	if testing.Short() {
+		t.Skip("takes as long as an agent is given to stop")
+	}
+	r := rig.New(t)
+	r.Write("bin/claude", "#!/bin/sh\ntrap '' INT TERM\nsleep 60 &\necho up >&2\nwhile :; do sleep 1; done\n")
+	r.OK("one", "start", "parser")
+	rig.Until(t, "the agent", func() bool { return r.Read("state/hench/parser/errors-1.txt") != "" })
+	agent := proc.Recorded(filepath.Join(r.Dir, "agent-1"))
+	rig.Equal(t, r.OK("", "stop", "parser"), "parser: stopped\n")
+	rig.Until(t, "its commands to go", func() bool { return syscall.Kill(-agent, 0) != nil })
+}
+
+func TestCommandsOfAKilledAgentAreEnded(t *testing.T) {
+	r := rig.New(t)
+	_, agent, child := r.Crash()
+	time.Sleep(proc.FamilyEvery + 500*time.Millisecond)
+	rig.End(t, agent)
+	got := r.Run("", "wait", "parser", "--for", "20s")
+	rig.Equal(t, got.Out, "parser: no result, killed by SIGKILL\n")
+	rig.Equal(t, proc.StartTime(child), 0)
+}
+
+func TestKilledHenchIsNoticedAndItsAgentCanBeStopped(t *testing.T) {
+	r := rig.New(t)
+	run, agent, child := r.Crash()
+	rig.End(t, run)
+	got := r.Run("", "wait", "parser", "--for", "20s")
+	rig.Equal(t, got.Code, cli.ExitFailed)
+	rig.Matches(t, got.Out, "hench's own process was killed, but the agent still runs")
+	rig.Matches(t, r.Run("two", "resume", "parser").Err, "still running")
+	rig.Matches(t, r.Run("", "rm", "parser").Err, "still running")
+	r.OK("", "stop", "parser")
+	rig.Equal(t, proc.StartTime(agent)+proc.StartTime(child), 0)
+	r.OK("two", "resume", "parser")
+	rig.Equal(t, r.OK("", "wait", "parser", "--for", "20s"), "parser: finished\n")
+}
+
+func TestStopEndsWhatTheAgentLeftRunning(t *testing.T) {
+	r := rig.New(t)
+	r.Write("bin/claude", "#!/bin/sh\nsleep 60 &\necho up >&2\ntrap 'exit 0' INT\nwhile :; do sleep 0.1; done\n")
+	r.OK("one", "start", "parser")
+	rig.Until(t, "the agent", func() bool { return r.Read("state/hench/parser/errors-1.txt") != "" })
+	agent := proc.Recorded(filepath.Join(r.Dir, "agent-1"))
+	r.OK("", "stop", "parser")
+	rig.Until(t, "its command to go", func() bool { return syscall.Kill(-agent, 0) != nil })
+}
+
+func TestCommandLeftBehindDoesNotHoldTheTurn(t *testing.T) {
+	r := rig.New(t)
+	r.OK("leave a child", "start", "parser")
+	t.Cleanup(func() {
+		// Nothing stops what an agent leaves running on purpose.
+		data := strings.Fields(r.Read("state/hench/parser/agent-1"))
+		_ = exec.Command("kill", "--", "-"+data[0]).Run()
+	})
+	rig.Equal(t, r.OK("", "wait", "parser", "--for", "20s"), "parser: finished\n")
+}
+
+func TestCommandLeftByAKilledHenchAndAgentCanBeStopped(t *testing.T) {
+	r := rig.New(t)
+	run, agent, child := r.Crash()
+	rig.Until(t, "the note", func() bool { return strings.Contains(r.Read("state/hench/parser/family-1"), fmt.Sprint(child)) })
+	rig.End(t, run, agent)
+	rig.Until(t, "their end", func() bool { return proc.StartTime(run)+proc.StartTime(agent) == 0 })
+	rig.Matches(t, r.Run("", "wait", "parser").Out, "a command it started still runs")
+	rig.Matches(t, r.Run("", "rm", "parser").Err, "still running")
+	rig.Equal(t, r.OK("", "stop", "parser"), "parser: ended without a result\n")
+	rig.Equal(t, proc.StartTime(child), 0)
+	r.OK("", "rm", "parser")
+}
+
+func TestTurnThatTakesTooLongIsStopped(t *testing.T) {
+	r := rig.New(t)
+	for _, agent := range []string{"claude", "pi", "new"} {
+		r.OK("hold", "start", agent, "--agent", agent, "--limit", "1s")
+		got := r.Run("", "wait", agent, "--for", "20s")
+		rig.Equal(t, got.Code, cli.ExitFailed)
+		rig.Equal(t, got.Out, agent+": reached its limit of 1s\n")
+	}
+	// It stays for later turns, until it's changed.
+	r.OK("busy", "start", "again", "--limit", "1s")
+	r.Run("", "wait", "again", "--for", "20s")
+	r.OK("busy", "resume", "again")
+	rig.Matches(t, r.Run("", "wait", "again", "--for", "20s").Out, "limit of 1s")
+	r.OK("busy", "resume", "again", "--limit", "0")
+	rig.Equal(t, r.Run("", "wait", "again", "--for", "2s").Code, cli.ExitRunning)
+	r.OK("", "stop", "again")
+	rig.Equal(t, r.Run("two", "start", "x", "--limit", "soon").Code, cli.ExitUsage)
+}
