@@ -1,4 +1,4 @@
-package main
+package worker
 
 import (
 	"crypto/rand"
@@ -32,35 +32,35 @@ func workerEnv() []string {
 	return env
 }
 
-// launch starts the process that runs the worker's current turn, whose brief is
+// Launch starts the process that runs the worker's current turn, whose brief is
 // already in place. That process outlives this one.
-func (w *worker) launch() error {
+func (w *Worker) Launch() error {
 	// Until its process is recorded, a turn counts as starting for as long as its brief
 	// is new. Making the worktree may have taken a while.
 	now := time.Now()
-	if err := os.Chtimes(w.files(w.Turn).brief, now, now); err != nil {
+	if err := os.Chtimes(w.Files(w.Turn).Brief, now, now); err != nil {
 		return err
 	}
-	if err := w.save(); err != nil {
+	if err := w.Save(); err != nil {
 		return err
 	}
 	self, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command(self, "_run", w.dir, strconv.Itoa(w.Turn))
-	cmd.Dir = w.dir
+	cmd := exec.Command(self, "_run", w.Dir, strconv.Itoa(w.Turn))
+	cmd.Dir = w.Dir
 	cmd.Env = workerEnv()
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	_ = proc.Record(w.files(w.Turn).run, cmd.Process.Pid)
+	_ = proc.Record(w.Files(w.Turn).Run, cmd.Process.Pid)
 	return cmd.Process.Release()
 }
 
-// uuid is a random one, version 4: Claude takes no other session ids.
-func uuid() string {
+// NewSession is a random one, version 4: Claude takes no other session ids.
+func NewSession() string {
 	var b [16]byte
 	_, _ = rand.Read(b[:]) // It never fails.
 	b[6], b[8] = b[6]&0x0f|0x40, b[8]&0x3f|0x80

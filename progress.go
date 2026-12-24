@@ -6,53 +6,55 @@ import (
 	"time"
 
 	"github.com/umayr/hench/internal/acp"
+	"github.com/umayr/hench/internal/transcript"
+	"github.com/umayr/hench/internal/worker"
 )
 
 // progress sums up a turn from its log, short enough for a lead to ask for often.
 type progress struct {
-	Name    string     `json:"name"`
-	Turn    int        `json:"turn"`
-	State   State      `json:"state"`
-	Reason  string     `json:"reason"`
-	TookMS  int64      `json:"took_ms"`
-	QuietMS int64      `json:"quiet_ms,omitempty"` // Since the agent last did or said anything.
-	Calls   int        `json:"calls"`
-	Failed  int        `json:"failed"`
-	Now     string     `json:"now,omitempty"`
-	NowMS   int64      `json:"now_ms,omitempty"`
-	Message string     `json:"last_message,omitempty"`
-	Asks    string     `json:"question,omitempty"`
-	Usage   *acp.Usage `json:"usage,omitempty"`
+	Name    string       `json:"name"`
+	Turn    int          `json:"turn"`
+	State   worker.State `json:"state"`
+	Reason  string       `json:"reason"`
+	TookMS  int64        `json:"took_ms"`
+	QuietMS int64        `json:"quiet_ms,omitempty"` // Since the agent last did or said anything.
+	Calls   int          `json:"calls"`
+	Failed  int          `json:"failed"`
+	Now     string       `json:"now,omitempty"`
+	NowMS   int64        `json:"now_ms,omitempty"`
+	Message string       `json:"last_message,omitempty"`
+	Asks    string       `json:"question,omitempty"`
+	Usage   *acp.Usage   `json:"usage,omitempty"`
 }
 
-func progressOf(w *worker) (progress, error) {
+func progressOf(w *worker.Worker) (progress, error) {
 	// Asked first, so that the log is complete when the turn has ended.
-	r, err := w.status(w.Turn)
+	r, err := w.Status(w.Turn)
 	if err != nil {
 		return progress{}, err
 	}
 	p := progress{Name: w.Name, Turn: w.Turn, State: r.State, Reason: r.Reason, TookMS: r.DurationMS, Usage: r.Usage, Asks: r.Question}
-	seen := NewWatch(w)
-	seen.read()
-	t, first, last := &seen.transcript, seen.first, seen.last
-	if r.State != Running {
-		t.end()
+	seen := transcript.NewWatch(w)
+	seen.Read()
+	t, first, last := &seen.Transcript, seen.First, seen.Last
+	if r.State != worker.Running {
+		t.End()
 	}
 	now := time.Now().UnixMilli()
-	for call := range t.eachCall() {
+	for call := range t.EachCall() {
 		p.Calls++
-		if call.state() == failed {
+		if call.State() == transcript.Failed {
 			p.Failed++
 		}
 	}
-	p.Message = oneLine(t.lastMessage(), 300)
-	if r.State != Running || first == 0 {
+	p.Message = oneLine(t.LastMessage(), 300)
+	if r.State != worker.Running || first == 0 {
 		return p, nil
 	}
 	p.TookMS, p.QuietMS = now-first, now-last
-	if current := t.current(); current != nil {
+	if current := t.Current(); current != nil {
 		p.Now = painter{cwd: w.Cwd}.step(current)
-		p.NowMS = now - seen.began[current]
+		p.NowMS = now - seen.Began[current]
 	}
 	return p, nil
 }
@@ -60,9 +62,9 @@ func progressOf(w *worker) (progress, error) {
 func (p progress) String() string {
 	ms := func(n int64) string { return shortTime(time.Duration(n) * time.Millisecond) }
 	head := fmt.Sprintf("%s: %s", p.Name, p.Reason)
-	if p.State == Running {
+	if p.State == worker.Running {
 		head = fmt.Sprintf("%s: running for %s", p.Name, ms(p.TookMS))
-	} else if p.State == Asking {
+	} else if p.State == worker.Asking {
 		head += " after " + ms(p.TookMS)
 	} else if p.TookMS > 0 {
 		head += " in " + ms(p.TookMS)
@@ -82,7 +84,7 @@ func (p progress) String() string {
 	lines := []string{head}
 	if p.Now != "" {
 		lines = append(lines, fmt.Sprintf("now, for %s: %s", ms(p.NowMS), p.Now))
-	} else if p.State == Running {
+	} else if p.State == worker.Running {
 		lines = append(lines, "now: thinking, quiet for "+ms(p.QuietMS))
 	}
 	if p.Asks != "" {
@@ -107,8 +109,8 @@ func count(n int64) string {
 }
 
 // step names a call and what it does.
-func (p painter) step(call *item) string {
-	return oneLine(strings.TrimSuffix(toolName(call.name)+": "+p.about(call), ": "), 160)
+func (p painter) step(call *transcript.Item) string {
+	return oneLine(strings.TrimSuffix(toolName(call.Name)+": "+p.about(call), ": "), 160)
 }
 
 // oneLine is text on one line, for a terminal or a list to show.

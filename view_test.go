@@ -14,6 +14,8 @@ import (
 	"github.com/umayr/hench/internal/config"
 	"github.com/umayr/hench/internal/disk"
 	"github.com/umayr/hench/internal/proc"
+	"github.com/umayr/hench/internal/transcript"
+	"github.com/umayr/hench/internal/worker"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -22,14 +24,14 @@ import (
 var testLooks = looksOf(config.Default().View)
 
 // turnOf is a transcript of Claude's events.
-func turnOf(events ...any) *transcript {
-	t := &transcript{}
+func turnOf(events ...any) *transcript.Transcript {
+	t := &transcript.Transcript{}
 	claudeEvents(t, events...)
 	return t
 }
 
-func claudeEvents(t *transcript, events ...any) {
-	reader := &claudeReader{emit: func(u acp.Update) { t.add(acp.Raw(u)) }}
+func claudeEvents(t *transcript.Transcript, events ...any) {
+	reader := &claudeReader{emit: func(u acp.Update) { t.Add(acp.Raw(u)) }}
 	for _, event := range events {
 		reader.read(acp.Raw(event))
 	}
@@ -50,15 +52,15 @@ func refused(id, content string) object {
 	return object{"type": "user", "message": object{"content": []object{{"type": "tool_result", "tool_use_id": id, "is_error": true, "content": content}}}}
 }
 
-func rowsOf(t *transcript, columns int, cwd string) []row {
-	return layout(t.items, painter{looks: testLooks, cwd: cwd, width: columns}.rows)
+func rowsOf(t *transcript.Transcript, columns int, cwd string) []row {
+	return layout(t.Items, painter{looks: testLooks, cwd: cwd, width: columns}.rows)
 }
 
 // shown is the text of the rows, without the padding around steps.
-func shown(t *transcript, columns int) []string {
+func shown(t *transcript.Transcript, columns int) []string {
 	var lines []string
 	for _, r := range rowsOf(t, columns, "/w/app") {
-		if r.text != "" || r.state == plain {
+		if r.text != "" || r.state == transcript.Plain {
 			lines = append(lines, ansi.Strip(r.text))
 		}
 	}
@@ -73,7 +75,7 @@ func same(t *testing.T, got []string, want ...string) {
 }
 
 func TestMessageAndItsCallsAreOneStep(t *testing.T) {
-	turn := &transcript{}
+	turn := &transcript.Transcript{}
 	claudeEvents(turn, text("Read the **code**.\n- `a/**/b*`"), bash("1", "cd /w/app && python3 - <<E\nprint(1)\nE"),
 		use("2", "Read", object{"file_path": "/w/app/x.go"}))
 	// While it runs, the call it's on shows too.
@@ -82,7 +84,7 @@ func TestMessageAndItsCallsAreOneStep(t *testing.T) {
 	matches(t, shown(turn, 80)[0], "^  ● ▶ Bash")
 	claudeEvents(turn, text("Done"))
 	same(t, shown(turn, 80), "  ! ▶ Bash + Read: Read the code. …", "", "  Done")
-	turn.items[0].open = true
+	turn.Items[0].Open = true
 	same(t, shown(turn, 80)[:4],
 		"  ! ▼ Bash + Read: Read the code.",
 		"                   • a/**/b*",
@@ -92,16 +94,16 @@ func TestMessageAndItsCallsAreOneStep(t *testing.T) {
 
 func TestStepWithOneCallOpensIntoItsOutput(t *testing.T) {
 	turn := turnOf(text("Listing."), bash("1", "ls"), answered("1", "a"))
-	turn.end()
+	turn.End()
 	same(t, shown(turn, 80), "  ✓ Bash: Listing.")
-	turn.items[0].open = true
+	turn.Items[0].Open = true
 	same(t, shown(turn, 80), "  ✓ Bash: Listing.", "    │ ls", "    ├─", "    │ a")
-	turn.items[0].open = false
+	turn.Items[0].Open = false
 	claudeEvents(turn, refused("1", "Exit code 2\nno"))
 	same(t, shown(turn, 80), "  ✗ Bash: Listing.", "    failed · exit 2 · no")
 
 	turn = turnOf(text("Fix"), use("1", "Edit", object{"file_path": "/w/app/a.go", "old_string": "x", "new_string": "y"}))
-	turn.items[0].open = true
+	turn.Items[0].Open = true
 	same(t, shown(turn, 80)[1:4], "    a.go", "    │ x", "    │ y")
 }
 
@@ -112,7 +114,7 @@ func TestClosedStepIsOneLineAndCountsItsTools(t *testing.T) {
 			events = append(events, use(strconv.Itoa(i), name, object{}), answered(strconv.Itoa(i), ""))
 		}
 		turn := turnOf(events...)
-		turn.end()
+		turn.End()
 		return shown(turn, 80)
 	}
 	for n, start := range map[int]string{1: "✓ Bash: word", 3: "✓ ▶ Bash ×2 + Read: word", 4: "✓ ▶ Bash ×2 + Read + Edit: word", 5: "✓ ▶ Bash ×2 + Read + 2 more: word"} {
@@ -130,9 +132,9 @@ func TestStepsArePaddedInTheirOwnBackground(t *testing.T) {
 	for _, r := range rowsOf(turn, 80, "/w") {
 		shape = append(shape, fmt.Sprint(r.text != "", r.state))
 	}
-	same(t, shape, fmt.Sprint(false, succeeded), fmt.Sprint(true, succeeded), fmt.Sprint(true, failed), fmt.Sprint(false, failed),
-		fmt.Sprint(false, plain), fmt.Sprint(false, running), fmt.Sprint(true, running), fmt.Sprint(false, running),
-		fmt.Sprint(false, plain), fmt.Sprint(true, plain))
+	same(t, shape, fmt.Sprint(false, transcript.Succeeded), fmt.Sprint(true, transcript.Succeeded), fmt.Sprint(true, transcript.Failed), fmt.Sprint(false, transcript.Failed),
+		fmt.Sprint(false, transcript.Plain), fmt.Sprint(false, transcript.Running), fmt.Sprint(true, transcript.Running), fmt.Sprint(false, transcript.Running),
+		fmt.Sprint(false, transcript.Plain), fmt.Sprint(true, transcript.Plain))
 }
 
 func TestRowKeepsItsBackgroundToTheEdge(t *testing.T) {
@@ -150,26 +152,26 @@ func TestRowKeepsItsBackgroundToTheEdge(t *testing.T) {
 
 func TestColoursAreTheUsers(t *testing.T) {
 	v := config.Default().View
-	equal(t, looksOf(v)[running], look{mark: "●", fore: "38;2;189;147;249", back: "48;2;51;45;70", text: "38;2;248;248;242"})
-	equal(t, looksOf(v)[stopped].back, "48;2;33;34;44")
+	equal(t, looksOf(v)[transcript.Running], look{mark: "●", fore: "38;2;189;147;249", back: "48;2;51;45;70", text: "38;2;248;248;242"})
+	equal(t, looksOf(v)[transcript.Stopped].back, "48;2;33;34;44")
 	v.Background, v.Text = "#ffffff", "#000000"
 	light := looksOf(v)
 	// The default colours' own backgrounds are for the dark one.
-	equal(t, light[running], look{mark: "●", fore: "38;2;189;147;249", back: "48;2;248;243;255", text: "38;2;0;0;0"})
-	equal(t, light.paint(row{text: "a" + red("b"), state: stopped}, 3),
+	equal(t, light[transcript.Running], look{mark: "●", fore: "38;2;189;147;249", back: "48;2;248;243;255", text: "38;2;0;0;0"})
+	equal(t, light.paint(row{text: "a" + red("b"), state: transcript.Stopped}, 3),
 		"\x1b[0;38;2;0;0;0;48;2;255;255;255ma\x1b[31mb\x1b[38;2;0;0;0m \x1b[0m")
 }
 
 func TestOpenCallShowsItsWholeCommandAndOutput(t *testing.T) {
 	turn := turnOf(bash("1", "one\ntwo"), answered("1", strings.Repeat("x", 90)+"\nend\n"))
-	turn.items[0].open = true
+	turn.Items[0].Open = true
 	same(t, shown(turn, 68), "  ✓ Bash $ one ↵ two", "    │ one", "    │ two", "    ├─",
 		"    │ "+strings.Repeat("x", 60), "    │ "+strings.Repeat("x", 30), "    │ end")
 	turn = turnOf(use("1", "Edit", object{"file_path": "/w/app/a", "old_string": "old", "new_string": "new"}))
-	turn.items[0].open = true
+	turn.Items[0].Open = true
 	same(t, shown(turn, 68)[1:], "    │ old", "    │ new", "    ├─", "    │ (still running)")
 	turn = turnOf(use("1", "Grep", object{"pattern": "x"}), answered("1", ""))
-	turn.items[0].open = true
+	turn.Items[0].Open = true
 	same(t, shown(turn, 68)[1:], "    │ {", `    │   "pattern": "x"`, "    │ }", "    ├─", "    │ (no output)")
 }
 
@@ -178,12 +180,12 @@ func TestFailedCallShowsItsError(t *testing.T) {
 		"  ✗ Bash failed · exit 1 · KeyError: a · $ x")
 	same(t, shown(turnOf(use("1", "Edit", object{"file_path": "/w/app/a"}), refused("1", "<tool_use_error>Not read\nyet</tool_use_error>")), 80),
 		"  ✗ Edit failed · Not read · a")
-	equal(t, len(turnOf("not an event", nil, object{"type": "system"}).items), 0)
+	equal(t, len(turnOf("not an event", nil, object{"type": "system"}).Items), 0)
 }
 
 func TestNoControlSequenceReachesTheTerminal(t *testing.T) {
 	turn := turnOf(text("a\x1b[2Jb\rc\x07"), bash("1", "x\x1b[2J"), answered("1", "\x1b]0;title\x07out\x1b[?1049l\u009b2J"))
-	turn.items[0].open = true
+	turn.Items[0].Open = true
 	var all string
 	for _, r := range rowsOf(turn, 80, "/w") {
 		all += r.text
@@ -215,7 +217,7 @@ func TestCallsFillAWidePaneAndMessagesDoNot(t *testing.T) {
 
 type testScreen struct{ *screen }
 
-func screenOf(turn *transcript, rows int) testScreen {
+func screenOf(turn *transcript.Transcript, rows int) testScreen {
 	s := newScreen(turn, testLooks, "/w/app", "title")
 	s.columns, s.rows = 80, rows
 	return testScreen{screen: s}
@@ -231,8 +233,8 @@ func (s testScreen) at(frame int) []string {
 }
 func (s testScreen) click(y int) { s.press(y); s.release(y) }
 
-func many(n int) *transcript {
-	turn := &transcript{}
+func many(n int) *transcript.Transcript {
+	turn := &transcript.Transcript{}
 	for i := range n {
 		claudeEvents(turn, bash(strconv.Itoa(i), fmt.Sprintf("c%d", i)))
 	}
@@ -247,13 +249,13 @@ func TestClickingOpensACallInPlaceAndClosesIt(t *testing.T) {
 	same(t, s.lines()[2:7], "› ✓ Bash $ ls", "    │ ls", "    ├─", "    │ a", "    │ b")
 	matches(t, s.lines()[7], "↓ 2 more")
 	s.click(4)
-	equal(t, turn.items[0].open, false)
+	equal(t, turn.Items[0].Open, false)
 	// A drag, the title and the footer open nothing.
 	s.press(2)
 	s.release(3)
 	s.click(0)
 	s.click(7)
-	equal(t, turn.items[0].open || turn.items[1].open, false)
+	equal(t, turn.Items[0].Open || turn.Items[1].Open, false)
 }
 
 func TestViewFollowsUntilScrolledUp(t *testing.T) {
@@ -284,7 +286,7 @@ func TestKeyboardSelectsAndOpensCalls(t *testing.T) {
 		s.key("k")
 	}
 	s.key("enter")
-	equal(t, turn.items[0].open, true)
+	equal(t, turn.Items[0].Open, true)
 }
 
 func TestClickingOpensAStepThenACallInIt(t *testing.T) {
@@ -295,7 +297,7 @@ func TestClickingOpensAStepThenACallInIt(t *testing.T) {
 	s.click(3)
 	same(t, s.lines()[2:8], "  ✓ ▼ Bash ×2: Look", "›   ✓ Bash $ ls", "      │ ls", "      ├─", "      │ a", "    ✓ Bash $ pwd")
 	s.click(10)
-	equal(t, turn.items[1].open, false)
+	equal(t, turn.Items[1].Open, false)
 	// The padding belongs to the step too.
 	s.click(1)
 	same(t, s.lines()[1:6], "", "› ✓ ▶ Bash ×2: Look", "", "", "  Done")
@@ -303,7 +305,7 @@ func TestClickingOpensAStepThenACallInIt(t *testing.T) {
 
 func TestOnlyRunningMarksTurn(t *testing.T) {
 	turn := turnOf(text("● is a mark"), bash("1", "echo ●"), bash("2", "x"), answered("2", ""))
-	turn.items[0].open = true
+	turn.Items[0].Open = true
 	s := screenOf(turn, 9)
 	same(t, s.at(0)[2:5], "  ⠋ ▼ Bash ×2: ● is a mark", "    ⠋ Bash $ echo ●", "    ✓ Bash $ x")
 	matches(t, s.at(1)[2], "^  ⠙ ▼ Bash")
@@ -331,16 +333,16 @@ func TestHelpOpensBelowTheFooter(t *testing.T) {
 
 func TestFooterHasTheBackgroundOfItsState(t *testing.T) {
 	s := screenOf(many(30), 20)
-	back := func(of state) string { return testLooks[of].back + "m" }
+	back := func(of transcript.State) string { return testLooks[of].back + "m" }
 	foot := s.draw(0)[17:]
 	equal(t, foot[0], "")
-	equal(t, strings.Contains(foot[1], back(running)) && strings.Contains(foot[2], back(running)), true)
+	equal(t, strings.Contains(foot[1], back(transcript.Running)) && strings.Contains(foot[2], back(transcript.Running)), true)
 	matches(t, ansi.Strip(foot[2]), `^  ⠋ running {61}\? help  $`)
-	s.status, s.state = "✓ finished", succeeded
-	equal(t, strings.Contains(s.draw(0)[19], back(succeeded)), true)
+	s.status, s.state = "✓ finished", transcript.Succeeded
+	equal(t, strings.Contains(s.draw(0)[19], back(transcript.Succeeded)), true)
 	s.key("?")
 	at := slices.IndexFunc(s.lines(), func(l string) bool { return strings.Contains(l, "finished") })
-	equal(t, strings.Contains(s.draw(0)[at+1], back(succeeded)), true)
+	equal(t, strings.Contains(s.draw(0)[at+1], back(transcript.Succeeded)), true)
 	for _, rows := range []int{20, 10, 3, 1} {
 		s.rows = rows
 		equal(t, len(s.draw(0)) <= max(rows, 3), true)
@@ -348,7 +350,7 @@ func TestFooterHasTheBackgroundOfItsState(t *testing.T) {
 }
 
 func TestFooterSaysHowTheTurnEnded(t *testing.T) {
-	for want, r := range map[string]result{
+	for want, r := range map[string]worker.Result{
 		"✓ finished in 1m 30s · 1 denied": {OK: true, Reason: "finished", DurationMS: 90_400, Denied: []string{"Bash"}},
 		"✗ failed: no result, exit 1":     {State: "failed", Reason: "no result, exit 1"},
 		"? needs an answer":               {State: "asking", Reason: "needs an answer", DurationMS: 5000},
@@ -368,7 +370,7 @@ func TestCallsAreMarkedByHowTheyWent(t *testing.T) {
 		return all
 	}
 	equal(t, marks(), "✓✗●")
-	turn.end()
+	turn.End()
 	equal(t, marks(), "✓✗■")
 }
 
@@ -376,10 +378,10 @@ func TestBackgroundCommandRunsUntilItsOwnEnd(t *testing.T) {
 	for summary, mark := range map[string]string{
 		"completed (exit code 0)": "✓", "failed with exit code 3": "✗", "stopped": "■",
 	} {
-		turn := &transcript{}
+		turn := &transcript.Transcript{}
 		var states []string
 		reader := &claudeReader{emit: func(u acp.Update) {
-			turn.add(acp.Raw(u))
+			turn.Add(acp.Raw(u))
 			if u.State != "" {
 				states = append(states, fmt.Sprint(u.State, len(*u.Background)))
 			}
@@ -409,8 +411,8 @@ func TestWokenTurnReportsItsLastMessageAndEveryDenial(t *testing.T) {
 }
 
 func TestPiEventsReadAsTheStepsTheViewShows(t *testing.T) {
-	turn := &transcript{}
-	reader := &piReader{emit: func(u acp.Update) { turn.add(acp.Raw(u)) }}
+	turn := &transcript.Transcript{}
+	reader := &piReader{emit: func(u acp.Update) { turn.Add(acp.Raw(u)) }}
 	for _, event := range []any{
 		object{"type": "message_end", "message": object{"role": "assistant", "content": []object{
 			{"type": "text", "text": "Checking."},
@@ -426,12 +428,12 @@ func TestPiEventsReadAsTheStepsTheViewShows(t *testing.T) {
 	} {
 		reader.read(acp.Raw(event))
 	}
-	turn.items[0].open = true
+	turn.Items[0].Open = true
 	same(t, shown(turn, 80), "  ● ▼ Bash + Edit: Checking.", "    ✗ Bash failed · exit 1 · ls: no such file · $ ls /no", "    ✓ Edit a.go")
 }
 
 func TestOtherAgentsCallsShowWhatTheySay(t *testing.T) {
-	turn := &transcript{}
+	turn := &transcript.Transcript{}
 	for _, u := range []string{
 		`{"sessionUpdate":"agent_message_chunk","messageId":"a","content":{"type":"text","text":"Hel"}}`,
 		`{"sessionUpdate":"agent_message_chunk","messageId":"a","content":{"type":"text","text":"lo"}}`,
@@ -444,14 +446,14 @@ func TestOtherAgentsCallsShowWhatTheySay(t *testing.T) {
 		`{"sessionUpdate":"tool_call_update","toolCallId":"2","title":"Edit a","kind":"edit","status":"completed","content":[{"type":"diff","path":"/w/app/a","oldText":"x","newText":"y"}]}`,
 		`{"sessionUpdate":"something_new"}`,
 	} {
-		turn.add([]byte(u))
+		turn.Add([]byte(u))
 	}
-	turn.end()
+	turn.End()
 	same(t, shown(turn, 80), "  ✗ Run: Hello", "    failed · exit 2 · ok!", "", "  ✓ Edit: Then this")
-	turn.items[0].open, turn.items[1].open = true, true
+	turn.Items[0].Open, turn.Items[1].Open = true, true
 	same(t, shown(turn, 80), "  ✗ Run: Hello", "    │ go test", "    ├─", "    │ ok!", "",
 		"  ✓ Edit: Then this", "    │ x", "    │ y", "    ├─", "    │ (no output)")
-	equal(t, turn.lastMessage(), "Then this")
+	equal(t, turn.LastMessage(), "Then this")
 }
 
 func TestLinesAreReadWholeHoweverTheyArrive(t *testing.T) {
@@ -470,24 +472,24 @@ func TestTailReadsLinesAsTheyGrow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	log := tail{path: path}
+	log := transcript.Tail{Path: path}
 	var got []string
 	long := strings.Repeat("x", 100<<10)
 	for _, part := range []string{"on", "e\ntwo\nth", "ree\n" + long, "\n"} {
 		_, _ = file.WriteString(part)
-		log.each(func(line []byte) { got = append(got, string(line)) })
+		log.Each(func(line []byte) { got = append(got, string(line)) })
 	}
 	same(t, got, "one", "two", "three", long)
 }
 
 // A pane that nothing happens in must cost nothing but looking at the files.
 func TestViewDrawsOnlyWhenSomethingChanged(t *testing.T) {
-	w := &worker{Name: "x", Turn: 1, dir: t.TempDir()}
-	if err := proc.Record(w.files(1).run, os.Getpid()); err != nil {
+	w := &worker.Worker{Name: "x", Turn: 1, Dir: t.TempDir()}
+	if err := proc.Record(w.Files(1).Run, os.Getpid()); err != nil {
 		t.Fatal(err)
 	}
-	f := NewFollower(w, 1, 1)
-	m := &model{follower: f, screen: newScreen(&f.transcript, testLooks, "/", "title"), spin: time.Hour, frame: 1}
+	f := transcript.NewFollower(w, 1, 1)
+	m := &model{follower: f, screen: newScreen(&f.Transcript, testLooks, "/", "title"), spin: time.Hour, frame: 1}
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 20})
 	m.View()
 	drawn := m.drawn
@@ -495,7 +497,7 @@ func TestViewDrawsOnlyWhenSomethingChanged(t *testing.T) {
 	m.View()
 	equal(t, m.drawn == drawn, true)
 	line := string(acp.Raw(acp.Notification{JSONRPC: "2.0", Method: "session/update", Params: acp.UpdateParams{Update: acp.Raw(acp.MessageChunk("a", "hi"))}})) + "\n"
-	if err := os.WriteFile(w.files(1).log, []byte(line), 0o600); err != nil {
+	if err := os.WriteFile(w.Files(1).Log, []byte(line), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	m.Update(pollMsg{})
@@ -524,7 +526,7 @@ func TestReportMayHoldBackticks(t *testing.T) {
 	schema := []byte(`{"type":"object","required":["s"]}`)
 	object := "{\"s\":\"use ```go\\nx``` here\"}"
 	for _, report := range []string{object, "```json\n" + object + "\n```", "Here:\n```\n" + object + "\n```\nDone."} {
-		r := result{OK: true, Report: report}
+		r := worker.Result{OK: true, Report: report}
 		matchSchema(&r, schema)
 		equal(t, string(r.Data), object)
 	}
@@ -532,15 +534,15 @@ func TestReportMayHoldBackticks(t *testing.T) {
 
 func TestViewStaysOnceItsWorkerIsDeleted(t *testing.T) {
 	for state, shown := range map[string]tea.ProgramState{"finished": tea.ProgramStateDone, "asking": tea.ProgramStateIdle} {
-		w := &worker{Name: "x", Turn: 1, dir: t.TempDir()}
-		_ = os.WriteFile(w.files(1).log, nil, 0o600)
-		_ = disk.WriteJSON(w.files(1).result, result{OK: state == "finished", State: State(state), Reason: state, Question: "Which?"})
-		f := NewFollower(w, 1, 1)
-		claudeEvents(&f.transcript, text("All done."))
-		m := &model{follower: f, screen: newScreen(&f.transcript, testLooks, "/", "title"), program: "hench"}
+		w := &worker.Worker{Name: "x", Turn: 1, Dir: t.TempDir()}
+		_ = os.WriteFile(w.Files(1).Log, nil, 0o600)
+		_ = disk.WriteJSON(w.Files(1).Result, worker.Result{OK: state == "finished", State: worker.State(state), Reason: state, Question: "Which?"})
+		f := transcript.NewFollower(w, 1, 1)
+		claudeEvents(&f.Transcript, text("All done."))
+		m := &model{follower: f, screen: newScreen(&f.Transcript, testLooks, "/", "title"), program: "hench"}
 		m.Update(tea.WindowSizeMsg{Width: 80, Height: 20})
 		m.poll()
-		_ = os.RemoveAll(w.dir)
+		_ = os.RemoveAll(w.Dir)
 		_, next := m.Update(goneMsg{})
 		equal(t, next == nil, true) // It neither quits nor looks again.
 		v := m.View()
@@ -565,14 +567,14 @@ func TestViewClosesOnceItsTurnIsLongOver(t *testing.T) {
 		{state: "asking", ok: true},
 		{state: "asking", ok: true, resumed: true, end: true},
 	} {
-		w := &worker{Name: "x", Turn: 1, dir: t.TempDir()}
-		_ = os.WriteFile(w.files(1).log, nil, 0o600)
-		_ = disk.WriteJSON(w.files(1).result, result{OK: each.ok, State: State(each.state)})
+		w := &worker.Worker{Name: "x", Turn: 1, Dir: t.TempDir()}
+		_ = os.WriteFile(w.Files(1).Log, nil, 0o600)
+		_ = disk.WriteJSON(w.Files(1).Result, worker.Result{OK: each.ok, State: worker.State(each.state)})
 		if each.resumed {
-			_ = os.WriteFile(w.files(2).brief, nil, 0o600)
+			_ = os.WriteFile(w.Files(2).Brief, nil, 0o600)
 		}
-		f := NewFollower(w, 1, 1)
-		m := &model{follower: f, screen: newScreen(&f.transcript, testLooks, "/", "title"), closeAfter: time.Hour}
+		f := transcript.NewFollower(w, 1, 1)
+		m := &model{follower: f, screen: newScreen(&f.Transcript, testLooks, "/", "title"), closeAfter: time.Hour}
 		quits := func(idle time.Duration) bool {
 			m.touched, m.closing = now().Add(-idle), false
 			_, _ = m.Update(goneMsg{})
@@ -581,7 +583,7 @@ func TestViewClosesOnceItsTurnIsLongOver(t *testing.T) {
 		m.poll()
 		equal(t, now().Sub(m.touched) < time.Minute, true) // Its end counts as use.
 		if each.deleted {
-			_ = os.RemoveAll(w.dir)
+			_ = os.RemoveAll(w.Dir)
 		}
 		equal(t, quits(59*time.Minute), false)
 		equal(t, quits(61*time.Minute), each.end)
@@ -593,9 +595,9 @@ func TestViewClosesOnceItsTurnIsLongOver(t *testing.T) {
 }
 
 func TestTitleAndMessageSayWhatTheWorkerDoes(t *testing.T) {
-	w := &worker{Name: "x", Model: "claude-bridge/small", Turn: 1, dir: t.TempDir()}
-	f := NewFollower(w, 1, 1)
-	m := &model{follower: f, screen: newScreen(&f.transcript, testLooks, "/w/app", "title")}
+	w := &worker.Worker{Name: "x", Model: "claude-bridge/small", Turn: 1, Dir: t.TempDir()}
+	f := transcript.NewFollower(w, 1, 1)
+	m := &model{follower: f, screen: newScreen(&f.Transcript, testLooks, "/w/app", "title")}
 	shows := func(state tea.ProgramState, message string) {
 		t.Helper()
 		m.drawn = nil
@@ -605,41 +607,41 @@ func TestTitleAndMessageSayWhatTheWorkerDoes(t *testing.T) {
 		equal(t, v.ProgramStatus.Message, message)
 	}
 	shows(tea.ProgramStateWorking, "Thinking")
-	claudeEvents(&f.transcript, text("Looking."), bash("1", "go test\n./..."))
+	claudeEvents(&f.Transcript, text("Looking."), bash("1", "go test\n./..."))
 	shows(tea.ProgramStateWorking, "Bash: $ go test ↵ ./...")
-	claudeEvents(&f.transcript, answered("1", "ok"), text("\n## The **parser** is `fixed`.\n\nMore."))
+	claudeEvents(&f.Transcript, answered("1", "ok"), text("\n## The **parser** is `fixed`.\n\nMore."))
 	shows(tea.ProgramStateWorking, "The parser is fixed.")
-	f.ended = true
+	f.Ended = true
 	for _, each := range []struct {
-		result  result
-		state   state
+		result  worker.Result
+		state   transcript.State
 		shown   tea.ProgramState
 		message string
 	}{
-		{result{OK: true, State: "finished"}, succeeded, tea.ProgramStateDone, "The parser is fixed."},
-		{result{State: "failed", Reason: "no\x1b[31m model"}, failed, tea.ProgramStateError, "no model"},
-		{result{State: "stopped"}, stopped, tea.ProgramStateIdle, "stopped"},
+		{worker.Result{OK: true, State: "finished"}, transcript.Succeeded, tea.ProgramStateDone, "The parser is fixed."},
+		{worker.Result{State: "failed", Reason: "no\x1b[31m model"}, transcript.Failed, tea.ProgramStateError, "no model"},
+		{worker.Result{State: "stopped"}, transcript.Stopped, tea.ProgramStateIdle, "stopped"},
 	} {
-		f.result, m.screen.state = each.result, each.state
+		f.Result, m.screen.state = each.result, each.state
 		shows(each.shown, each.message)
 	}
 }
 
 func TestViewIsBlockedUntilItsQuestionIsAnswered(t *testing.T) {
-	w := &worker{Name: "x", Turn: 1, dir: t.TempDir()}
-	for _, file := range []string{w.files(1).log, w.files(1).brief} {
+	w := &worker.Worker{Name: "x", Turn: 1, Dir: t.TempDir()}
+	for _, file := range []string{w.Files(1).Log, w.Files(1).Brief} {
 		_ = os.WriteFile(file, nil, 0o600)
 	}
-	_ = disk.WriteJSON(w.files(1).result, result{State: "asking", Reason: "needs an answer", Question: "**Which** port?"})
-	f := NewFollower(w, 1, 1)
-	m := &model{follower: f, screen: newScreen(&f.transcript, testLooks, "/", "title")}
+	_ = disk.WriteJSON(w.Files(1).Result, worker.Result{State: "asking", Reason: "needs an answer", Question: "**Which** port?"})
+	f := transcript.NewFollower(w, 1, 1)
+	m := &model{follower: f, screen: newScreen(&f.Transcript, testLooks, "/", "title")}
 	m.poll()
 	m.Update(goneMsg{})
 	shown := m.View().ProgramStatus
 	equal(t, shown.State, tea.ProgramStateBlocked)
 	equal(t, shown.Kind, tea.ProgramStatusKindQuestion)
 	equal(t, shown.Message, "Which port?")
-	_ = os.WriteFile(w.files(2).brief, nil, 0o600)
+	_ = os.WriteFile(w.Files(2).Brief, nil, 0o600)
 	m.Update(goneMsg{})
 	equal(t, m.View().ProgramStatus.State, tea.ProgramStateDone)
 	equal(t, m.View().ProgramStatus.Message, "Answered")
@@ -647,9 +649,9 @@ func TestViewIsBlockedUntilItsQuestionIsAnswered(t *testing.T) {
 }
 
 func TestViewComesBackUnlessItWasClosed(t *testing.T) {
-	w := &worker{Name: "x", Turn: 1, dir: t.TempDir()}
-	f := NewFollower(w, 1, 1)
-	m := &model{follower: f, screen: newScreen(&f.transcript, testLooks, "/", "title")}
+	w := &worker.Worker{Name: "x", Turn: 1, Dir: t.TempDir()}
+	f := transcript.NewFollower(w, 1, 1)
+	m := &model{follower: f, screen: newScreen(&f.Transcript, testLooks, "/", "title")}
 	m.program = "hench"
 	same(t, m.View().ProgramResume.Args, "hench", "attach", "x")
 	_, quit := m.Update(tea.KeyPressMsg{Code: 'q', Text: "q"})

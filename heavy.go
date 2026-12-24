@@ -12,6 +12,7 @@ import (
 
 	"github.com/charmbracelet/x/term"
 	"github.com/umayr/hench/internal/config"
+	"github.com/umayr/hench/internal/worker"
 	"golang.org/x/sys/unix"
 )
 
@@ -73,7 +74,7 @@ func (h heavyCmd) Run(c *config.Config) error {
 // takeSlot waits for one of the slots all of the user's sessions share. A slot is a
 // locked file, which the system unlocks however its holder ends.
 func takeSlot(slots int) (*os.File, error) {
-	dir := filepath.Join(Root(), ".heavy")
+	dir := filepath.Join(worker.Root(), ".heavy")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}

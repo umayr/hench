@@ -12,6 +12,8 @@ import (
 	"github.com/umayr/hench/internal/acp"
 	"github.com/umayr/hench/internal/config"
 	"github.com/umayr/hench/internal/disk"
+	"github.com/umayr/hench/internal/transcript"
+	"github.com/umayr/hench/internal/worker"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -19,8 +21,8 @@ import (
 
 // entry is a worker in the list.
 type entry struct {
-	worker  *worker
-	state   state
+	worker  *worker.Worker
+	state   transcript.State
 	took    time.Duration
 	when    time.Time // When its turn ended or, while it runs, started.
 	about   string
@@ -40,36 +42,36 @@ type spent struct {
 }
 
 // over says whether the entry stays as it is until the worker's next turn.
-func (e *entry) over() bool { return disk.IsFile(e.worker.files(e.worker.Turn).result) }
+func (e *entry) over() bool { return disk.IsFile(e.worker.Files(e.worker.Turn).Result) }
 
-func newEntry(w *worker, deleted bool) (*entry, error) {
-	r, err := w.status(w.Turn)
+func newEntry(w *worker.Worker, deleted bool) (*entry, error) {
+	r, err := w.Status(w.Turn)
 	if err != nil {
 		return nil, err
 	}
-	files := w.files(w.Turn)
+	files := w.Files(w.Turn)
 	e := &entry{
 		worker: w, state: outcome(r), took: time.Duration(r.DurationMS) * time.Millisecond,
 		about: firstLine(r.Report), deleted: deleted,
 	}
 	e.model, e.folder = place(w)
 	for n := 1; n <= w.Turn; n++ {
-		file := w.files(n).result
-		var each result
+		file := w.Files(n).Result
+		var each worker.Result
 		if info, err := os.Stat(file); err == nil && disk.ReadJSON(file, &each) == nil && each.Usage != nil {
 			e.spent = append(e.spent, spent{when: info.ModTime(), Usage: *each.Usage})
 			e.tokens += each.Usage.Input + each.Usage.Output
 		}
 	}
-	stamps := []string{files.result, files.log, files.brief}
+	stamps := []string{files.Result, files.Log, files.Brief}
 	switch e.state {
-	case running:
-		brief, _ := os.ReadFile(files.brief)
+	case transcript.Running:
+		brief, _ := os.ReadFile(files.Brief)
 		e.task, stamps = firstLine(string(brief)), stamps[2:]
 		e.about = e.task
-	case asking:
+	case transcript.Asking:
 		e.about = firstLine(r.Question)
-	case failed:
+	case transcript.Failed:
 		e.about = firstLine(r.Reason)
 	}
 	for _, file := range stamps {
@@ -82,22 +84,22 @@ func newEntry(w *worker, deleted bool) (*entry, error) {
 }
 
 // follow says what a running worker is doing, once it does something.
-func (e *entry) follow(s *watch) {
-	s.read()
+func (e *entry) follow(s *transcript.Watch) {
+	s.Read()
 	since := func(at int64) time.Duration {
 		if at == 0 {
 			return 0
 		}
 		return time.Since(time.UnixMilli(at))
 	}
-	if call := s.transcript.current(); call != nil {
+	if call := s.Transcript.Current(); call != nil {
 		e.about = painter{cwd: e.worker.Cwd}.step(call)
-		if d := since(s.began[call]); d >= time.Minute {
+		if d := since(s.Began[call]); d >= time.Minute {
 			e.since = "for " + rough(d)
 		}
-	} else if text := firstLine(s.transcript.lastMessage()); text != "" {
+	} else if text := firstLine(s.Transcript.LastMessage()); text != "" {
 		e.about = text
-		if d := since(s.last); d >= time.Minute {
+		if d := since(s.Last); d >= time.Minute {
 			e.since = "quiet for " + rough(d)
 		}
 	}
@@ -107,13 +109,13 @@ func (e *entry) status() string {
 	switch {
 	case e.deleted:
 		return "deleted" // The mark still says how it ended.
-	case e.state == asking:
+	case e.state == transcript.Asking:
 		return "needs answer"
-	case e.state == running:
+	case e.state == transcript.Running:
 		return "running"
-	case e.state == failed:
+	case e.state == transcript.Failed:
 		return "failed"
-	case e.state == stopped:
+	case e.state == transcript.Stopped:
 		return "stopped"
 	}
 	return "finished"
@@ -124,9 +126,9 @@ func (e *entry) rank() int {
 	switch {
 	case e.deleted:
 		return 3
-	case e.state == asking:
+	case e.state == transcript.Asking:
 		return 0
-	case e.state == running:
+	case e.state == transcript.Running:
 		return 1
 	}
 	return 2
@@ -134,7 +136,7 @@ func (e *entry) rank() int {
 
 // place is what a worker runs on, without Pi's provider, and where. A worktree, mostly by
 // the worker's name, is just the repository.
-func place(w *worker) (model, folder string) {
+func place(w *worker.Worker) (model, folder string) {
 	model = w.Model[strings.LastIndexByte(w.Model, '/')+1:]
 	if model == "" {
 		model = w.Agent
@@ -189,9 +191,9 @@ type browser struct {
 	columns, rows int
 	entries       []*entry
 	history       []*entry
-	historyAt     time.Time         // The history as of when.
-	today         acp.Usage         // What the turns that ended today used.
-	watches       map[string]*watch // What the running workers do, by their folder.
+	historyAt     time.Time                    // The history as of when.
+	today         acp.Usage                    // What the turns that ended today used.
+	watches       map[string]*transcript.Watch // What the running workers do, by their folder.
 	filter        string
 	selected      string // The folder of the selected worker.
 	top           int
@@ -234,13 +236,13 @@ func (b *browser) load() error {
 	was := b.at(b.shown())
 	known := map[string]*entry{}
 	for _, e := range b.entries {
-		known[e.worker.dir] = e
+		known[e.worker.Dir] = e
 	}
 	read := func(dir string, deleted bool) ([]*entry, error) {
-		all, err := In(dir)
+		all, err := worker.AllIn(dir)
 		var entries []*entry
 		for _, w := range all {
-			if e := known[w.dir]; e != nil && e.state != running && e.worker.Turn == w.Turn && e.over() {
+			if e := known[w.Dir]; e != nil && e.state != transcript.Running && e.worker.Turn == w.Turn && e.over() {
 				entries = append(entries, e)
 				continue
 			}
@@ -252,15 +254,15 @@ func (b *browser) load() error {
 		}
 		return entries, err
 	}
-	if info, err := os.Stat(historyRoot()); err != nil {
+	if info, err := os.Stat(worker.HistoryRoot()); err != nil {
 		b.history, b.historyAt = nil, time.Time{}
 	} else if !info.ModTime().Equal(b.historyAt) {
-		if b.history, err = read(historyRoot(), true); err != nil {
+		if b.history, err = read(worker.HistoryRoot(), true); err != nil {
 			return err
 		}
 		b.historyAt = info.ModTime()
 	}
-	live, err := read(Root(), false)
+	live, err := read(worker.Root(), false)
 	if err != nil {
 		return err
 	}
@@ -281,28 +283,28 @@ func (b *browser) load() error {
 	}
 	// When the selected worker is gone, the one that took its place is selected.
 	shown := b.shown()
-	if b.selected != "" && len(shown) > 0 && shown[b.at(shown)].worker.dir != b.selected {
-		b.selected = shown[min(was, len(shown)-1)].worker.dir
+	if b.selected != "" && len(shown) > 0 && shown[b.at(shown)].worker.Dir != b.selected {
+		b.selected = shown[min(was, len(shown)-1)].worker.Dir
 	}
 	return nil
 }
 
 // follow reads what's new in the logs of the workers that run.
 func (b *browser) follow(live []*entry) {
-	watches := map[string]*watch{}
+	watches := map[string]*transcript.Watch{}
 	for _, e := range live {
-		if e.state != running {
+		if e.state != transcript.Running {
 			continue
 		}
-		path := e.worker.files(e.worker.Turn).log
+		path := e.worker.Files(e.worker.Turn).Log
 		if watches[path] = b.watches[path]; watches[path] == nil {
-			watches[path] = NewWatch(e.worker)
+			watches[path] = transcript.NewWatch(e.worker)
 		}
 		e.follow(watches[path])
 	}
 	for path, s := range b.watches {
 		if watches[path] == nil {
-			_ = s.log.file.Close()
+			s.Log.Close()
 		}
 	}
 	b.watches = watches
@@ -319,17 +321,17 @@ func (b *browser) shown() []*entry {
 }
 
 func (b *browser) running() bool {
-	return slices.ContainsFunc(b.entries, func(e *entry) bool { return e.state == running })
+	return slices.ContainsFunc(b.entries, func(e *entry) bool { return e.state == transcript.Running })
 }
 
 // at is where the selected worker is among those shown, or the first when it isn't.
 func (b *browser) at(shown []*entry) int {
-	return max(0, slices.IndexFunc(shown, func(e *entry) bool { return e.worker.dir == b.selected }))
+	return max(0, slices.IndexFunc(shown, func(e *entry) bool { return e.worker.Dir == b.selected }))
 }
 
 func (b *browser) selectBy(step int) {
 	if shown := b.shown(); len(shown) > 0 {
-		b.selected = shown[max(0, min(len(shown)-1, b.at(shown)+step))].worker.dir
+		b.selected = shown[max(0, min(len(shown)-1, b.at(shown)+step))].worker.Dir
 	}
 }
 
@@ -439,7 +441,7 @@ func (b *browser) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case name == "?" && b.filter == "":
 		b.help = true
 	case name == "ctrl+f":
-		var all []*worker
+		var all []*worker.Worker
 		for _, e := range b.entries {
 			all = append(all, e.worker)
 		}
@@ -483,16 +485,16 @@ func (b *browser) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 // report is a worker's last message, or what a running one said last.
 func (b *browser) report(e *entry) string {
-	if s := b.watches[e.worker.files(e.worker.Turn).log]; s != nil {
-		return s.transcript.lastMessage()
+	if s := b.watches[e.worker.Files(e.worker.Turn).Log]; s != nil {
+		return s.Transcript.LastMessage()
 	}
-	r, _ := e.worker.status(e.worker.Turn)
-	return r.text()
+	r, _ := e.worker.Status(e.worker.Turn)
+	return r.Text()
 }
 
 // runs says whether something of the worker is left to stop.
 func (e *entry) runs() bool {
-	busy, _ := e.worker.busy()
+	busy, _ := e.worker.Busy()
 	return !e.deleted && busy
 }
 
@@ -506,24 +508,24 @@ func (b *browser) end(e *entry) tea.Cmd {
 	}
 	do := func() error {
 		if e.deleted {
-			return os.RemoveAll(e.worker.dir)
+			return os.RemoveAll(e.worker.Dir)
 		}
-		w, err := Read(e.worker.dir)
+		w, err := worker.Read(e.worker.Dir)
 		if err != nil {
 			return err
 		}
 		if stops {
-			_, err = w.interrupt()
+			_, err = w.Interrupt()
 			return err
 		}
-		if err := w.idle(); err != nil {
+		if err := w.Idle(); err != nil {
 			return err
 		}
 		// As hench rm does, it keeps work that's nowhere else.
-		if err := checkUnsaved([]*worker{w}, false); err != nil {
+		if err := worker.CheckUnsaved([]*worker.Worker{w}, false); err != nil {
 			return err
 		}
-		return w.delete(b.config, false)
+		return w.Delete(b.config, false)
 	}
 	return func() tea.Msg {
 		if err := do(); err != nil {
@@ -545,7 +547,7 @@ func (b *browser) question(e *entry) string {
 		return "Stop " + name + "?"
 	}
 	what := name
-	if !e.worker.worktreeGone() {
+	if !e.worker.WorktreeGone() {
 		what += " and its worktree"
 	}
 	if b.config.History != "" {
@@ -558,7 +560,7 @@ func (b *browser) open(e *entry) (tea.Model, tea.Cmd) {
 	if e == nil {
 		return b, nil
 	}
-	b.chosen, b.selected = e, e.worker.dir
+	b.chosen, b.selected = e, e.worker.Dir
 	return b, tea.Quit
 }
 
@@ -584,7 +586,7 @@ func (b *browser) table() table {
 	t := table{name: len("Worker"), status: len("finished"), model: len("Model"), folder: len("Folder"), took: len("Took"), ended: len("59m ago")}
 	for _, e := range b.entries {
 		took := e.took
-		if e.state == running {
+		if e.state == transcript.Running {
 			took = time.Since(e.when)
 		}
 		if took >= 10*time.Hour {
@@ -696,16 +698,16 @@ func (b *browser) text(l listed, selected bool, t table) string {
 		tokens = count(e.tokens)
 	}
 	took, ended := e.took, rough(time.Since(e.when))+" ago"
-	if e.state == running {
+	if e.state == transcript.Running {
 		took, ended = time.Since(e.when), "–"
 	}
 	look := b.looks[e.state]
 	status := dim(e.status())
-	if !e.deleted && (e.state == asking || e.state == running || e.state == failed) {
+	if !e.deleted && (e.state == transcript.Asking || e.state == transcript.Running || e.state == transcript.Failed) {
 		status = look.paint(e.status())
 	}
 	mark := look.mark
-	if e.state == running {
+	if e.state == transcript.Running {
 		mark = spinner[b.frame%len(spinner)]
 	}
 	return " " + look.paint(mark) + " " +
@@ -714,7 +716,7 @@ func (b *browser) text(l listed, selected bool, t table) string {
 
 // card is a line of the selected worker, a column in from both sides. The padding is half
 // a row, so that it doesn't touch the workers above and below.
-func (b *browser) card(l listed, first bool, state state, t table) string {
+func (b *browser) card(l listed, first bool, state transcript.State, t table) string {
 	width := max(1, b.columns-2)
 	if l.entry == nil {
 		half := "▀"
@@ -745,7 +747,7 @@ func (b *browser) draw() []string {
 	all := b.lines(shown, t)
 	// The selected worker's lines, with the padding around them when there's room.
 	from, to := -1, -1
-	state := plain
+	state := transcript.Plain
 	if len(shown) > 0 {
 		selected := shown[b.at(shown)]
 		state = selected.state
@@ -777,14 +779,14 @@ func (b *browser) draw() []string {
 	for n := 0; n < b.height() && !b.help; n++ {
 		text := ""
 		if at := b.top + n; at < len(all) {
-			line, back := all[at], plain
+			line, back := all[at], transcript.Plain
 			if at >= from && at < to {
 				back = state
 				text = b.card(line, at == from, state, t)
 			} else if line.entry != nil {
 				text = " " + b.text(line, false, t)
 			}
-			if line.entry != nil && !line.second && line.entry.state == running {
+			if line.entry != nil && !line.second && line.entry.state == transcript.Running {
 				b.loaders = append(b.loaders, loader{x: 2, y: len(drawn), state: back})
 			}
 		} else if len(shown) == 0 && n == len(all) {
@@ -848,7 +850,7 @@ func (b *browser) footer(shown int) []string {
 		left += strings.Repeat(" ", space) + dim(right)
 	}
 	bar := func(text string) string {
-		return b.looks.paint(row{text: ansi.Truncate(text, b.columns, "…"), state: stopped}, b.columns)
+		return b.looks.paint(row{text: ansi.Truncate(text, b.columns, "…"), state: transcript.Stopped}, b.columns)
 	}
 	if !b.roomy() {
 		return []string{bar(left)}
@@ -870,7 +872,7 @@ func browse(c *config.Config) error {
 	if !onTerminal() {
 		return errors.New("browse needs a terminal; hench list prints the workers")
 	}
-	if err := pruneHistory(c); err != nil {
+	if err := worker.PruneHistory(c); err != nil {
 		return err
 	}
 	b := newBrowser(c)
@@ -890,12 +892,12 @@ func browse(c *config.Config) error {
 		if b.chosen.deleted {
 			title += dim(" · deleted")
 		}
-		m := newModel(NewFollower(w, 1, w.Turn), title, c)
+		m := newModel(transcript.NewFollower(w, 1, w.Turn), title, c)
 		m.screen.back = true
 		m.closing = true // Rex would bring back the transcript without the list.
 		m.screen.columns, m.screen.rows = b.columns, b.rows
 		if b.found != nil || b.reply {
-			if _, err := m.follower.poll(); err != nil {
+			if _, err := m.follower.Poll(); err != nil {
 				return err
 			}
 		}

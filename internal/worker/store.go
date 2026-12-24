@@ -1,4 +1,4 @@
-package main
+package worker
 
 import (
 	"errors"
@@ -12,6 +12,7 @@ import (
 	"github.com/umayr/hench/internal/disk"
 )
 
+// Root is the folder that has all the workers'.
 func Root() string {
 	return filepath.Join(disk.XDG("XDG_STATE_HOME", ".local/state"), "hench")
 }
@@ -28,7 +29,8 @@ func workerDir(name string) (string, error) {
 	return filepath.Join(Root(), name), nil
 }
 
-func Load(name string) (*worker, error) {
+// Load reads the worker of that name.
+func Load(name string) (*Worker, error) {
 	dir, err := workerDir(name)
 	if err != nil {
 		return nil, err
@@ -40,26 +42,29 @@ func Load(name string) (*worker, error) {
 	return w, err
 }
 
-func Read(dir string) (*worker, error) {
-	w := &worker{}
+// Read reads the worker in a folder.
+func Read(dir string) (*Worker, error) {
+	w := &Worker{}
 	if err := disk.ReadJSON(filepath.Join(dir, "worker.json"), w); err != nil {
 		return nil, err
 	}
-	w.dir = dir
+	w.Dir = dir
 	return w, nil
 }
 
-func (w *worker) save() error { return disk.WriteJSON(filepath.Join(w.dir, "worker.json"), w) }
+// Save writes the worker down. Its turns have files of their own.
+func (w *Worker) Save() error { return disk.WriteJSON(filepath.Join(w.Dir, "worker.json"), w) }
 
 // All lists the workers by name.
-func All() ([]*worker, error) { return In(Root()) }
+func All() ([]*Worker, error) { return AllIn(Root()) }
 
-func In(dir string) ([]*worker, error) {
+// AllIn lists those with their folders in dir, by name. A deleted one's is in HistoryRoot.
+func AllIn(dir string) ([]*Worker, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
-	var all []*worker
+	var all []*Worker
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue // Finder leaves files of its own.
@@ -75,32 +80,32 @@ func In(dir string) ([]*worker, error) {
 	return all, nil
 }
 
-// New is a worker before its first turn. create writes it down.
-func New(name string) (*worker, error) {
+// New is a worker before its first turn. Create writes it down.
+func New(name string) (*Worker, error) {
 	dir, err := workerDir(name)
 	if err != nil {
 		return nil, err
 	}
-	return &worker{Name: name, Session: uuid(), Turn: 1, dir: dir}, nil
+	return &Worker{Name: name, Session: NewSession(), Turn: 1, Dir: dir}, nil
 }
 
-// create makes the worker's folder with its first brief and, when it's to have one, its
+// Create makes the worker's folder with its first brief and, when it's to have one, its
 // worktree. Nothing is left of it when that fails.
-func (w *worker) create(c *config.Config, brief []byte, worktree bool) error {
+func (w *Worker) Create(c *config.Config, brief []byte, worktree bool) error {
 	if err := os.MkdirAll(Root(), 0o700); err != nil {
 		return err
 	}
-	if err := os.Mkdir(w.dir, 0o700); errors.Is(err, fs.ErrExist) {
+	if err := os.Mkdir(w.Dir, 0o700); errors.Is(err, fs.ErrExist) {
 		return fmt.Errorf("%s already exists: resume it, remove it, or pick another name", w.Name)
 	} else if err != nil {
 		return err
 	}
-	err := os.WriteFile(w.files(1).brief, brief, 0o600)
+	err := os.WriteFile(w.Files(1).Brief, brief, 0o600)
 	if err == nil && worktree {
 		err = w.addWorktree(c.Worktrees)
 	}
 	if err != nil {
-		return errors.Join(err, os.RemoveAll(w.dir))
+		return errors.Join(err, os.RemoveAll(w.Dir))
 	}
 	return nil
 }

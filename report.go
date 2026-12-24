@@ -8,28 +8,29 @@ import (
 	"time"
 
 	"github.com/umayr/hench/internal/config"
+	"github.com/umayr/hench/internal/worker"
 )
 
 // described is a worker's turn as --json prints it.
 type described struct {
 	Name string `json:"name"`
 	Turn int    `json:"turn"`
-	result
+	worker.Result
 	Agent string `json:"agent"`
 	Model string `json:"model"`
 	Cwd   string `json:"cwd"`
 	Log   string `json:"log"`
 }
 
-func describe(w *worker, r result) described {
-	return described{Name: w.Name, Turn: w.Turn, result: r, Agent: w.Agent, Model: w.Model, Cwd: w.Cwd, Log: w.files(w.Turn).log}
+func describe(w *worker.Worker, r worker.Result) described {
+	return described{Name: w.Name, Turn: w.Turn, Result: r, Agent: w.Agent, Model: w.Model, Cwd: w.Cwd, Log: w.Files(w.Turn).Log}
 }
 
-func status(r result) error {
+func status(r worker.Result) error {
 	switch {
-	case r.State == Running:
+	case r.State == worker.Running:
 		return exitError(exitRunning)
-	case r.State == Asking:
+	case r.State == worker.Asking:
 		return exitError(exitAsking)
 	case !r.OK:
 		return exitError(exitFailed)
@@ -52,15 +53,15 @@ func (c waitCmd) Run() error {
 			return usageError("--for: " + err.Error())
 		}
 	}
-	var all []*worker
+	var all []*worker.Worker
 	for _, name := range c.Names {
-		w, err := Load(name)
+		w, err := worker.Load(name)
 		if err != nil {
 			return err
 		}
 		all = append(all, w)
 	}
-	results, err := settle(all, limit, c.Any)
+	results, err := worker.Settle(all, limit, c.Any)
 	if err != nil {
 		return err
 	}
@@ -68,7 +69,7 @@ func (c waitCmd) Run() error {
 	var worst error
 	for i, r := range results {
 		// Those still running aren't news when any will do.
-		if r.State == Running && c.Any && slices.ContainsFunc(results, result.ended) {
+		if r.State == worker.Running && c.Any && slices.ContainsFunc(results, worker.Result.Ended) {
 			continue
 		}
 		list = append(list, describe(all[i], r))
@@ -102,23 +103,23 @@ type statusCmd struct {
 }
 
 func (c statusCmd) Run() error {
-	var chosen []*worker
+	var chosen []*worker.Worker
 	for _, name := range c.Names {
-		w, err := Load(name)
+		w, err := worker.Load(name)
 		if err != nil {
 			return err
 		}
 		chosen = append(chosen, w)
 	}
 	if len(c.Names) == 0 {
-		all, err := All()
+		all, err := worker.All()
 		if err != nil {
 			return err
 		}
 		for _, w := range all {
-			if r, err := w.status(w.Turn); err != nil {
+			if r, err := w.Status(w.Turn); err != nil {
 				return err
-			} else if r.State == Running {
+			} else if r.State == worker.Running {
 				chosen = append(chosen, w)
 			}
 		}
@@ -146,11 +147,11 @@ type reportCmd struct {
 }
 
 func (c reportCmd) Run() error {
-	w, err := Load(c.Name)
+	w, err := worker.Load(c.Name)
 	if err != nil {
 		return err
 	}
-	r, err := w.status(w.Turn)
+	r, err := w.Status(w.Turn)
 	if err != nil {
 		return err
 	}
@@ -161,18 +162,18 @@ func (c reportCmd) Run() error {
 		}
 		return status(r)
 	}
-	log := w.files(w.Turn).log
-	if r.State == Running {
+	log := w.Files(w.Turn).Log
+	if r.State == worker.Running {
 		say("%s is still running; log: %s", w.Name, log)
 		return status(r)
 	}
-	if text := r.text(); text != "" {
+	if text := r.Text(); text != "" {
 		fmt.Println(text)
 	}
 	if len(r.Denied) > 0 {
 		say("denied tool calls: %s", strings.Join(r.Denied, ", "))
 	}
-	if r.State == Asking {
+	if r.State == worker.Asking {
 		say("%s needs an answer; give it with: hench resume %[1]s", w.Name)
 	} else if !r.OK {
 		say("%s failed (%s); log: %s", w.Name, r.Reason, log)
@@ -185,13 +186,13 @@ type listCmd struct {
 }
 
 func (l listCmd) Run() error {
-	all, err := All()
+	all, err := worker.All()
 	if err != nil {
 		return err
 	}
 	list := []described{}
 	for _, w := range all {
-		r, err := w.status(w.Turn)
+		r, err := w.Status(w.Turn)
 		if err != nil {
 			return err
 		}

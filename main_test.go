@@ -23,6 +23,7 @@ import (
 	"github.com/umayr/hench/internal/config"
 	"github.com/umayr/hench/internal/disk"
 	"github.com/umayr/hench/internal/proc"
+	"github.com/umayr/hench/internal/worker"
 )
 
 // The test binary is also hench itself and the fake agents it runs.
@@ -760,12 +761,12 @@ func TestOneOfSeveralResumesGetsTheTurn(t *testing.T) {
 
 func TestWorkerIsNeverLostWhileItStarts(t *testing.T) {
 	t.Parallel()
-	w := &worker{Name: "parser", dir: t.TempDir()}
+	w := &worker.Worker{Name: "parser", Dir: t.TempDir()}
 	for turn := range 500 {
-		files := w.files(turn)
-		_ = os.WriteFile(files.brief, nil, 0o600)
+		files := w.Files(turn)
+		_ = os.WriteFile(files.Brief, nil, 0o600)
 		recorded := make(chan error)
-		go func() { recorded <- proc.Record(files.run, os.Getpid()) }()
+		go func() { recorded <- proc.Record(files.Run, os.Getpid()) }()
 		for waiting := true; waiting; {
 			select {
 			case err := <-recorded:
@@ -773,7 +774,7 @@ func TestWorkerIsNeverLostWhileItStarts(t *testing.T) {
 				waiting = false
 			default:
 			}
-			r, err := w.status(turn)
+			r, err := w.Status(turn)
 			equal(t, err, nil)
 			equal(t, r.State, "running")
 		}
@@ -1070,11 +1071,11 @@ func TestWaitTakesSeveralWorkers(t *testing.T) {
 func (r *rig) git(dir string, args ...string) string {
 	r.t.Helper()
 	settings := []string{"-c", "user.name=x", "-c", "user.email=x@x", "-c", "commit.gpgsign=false", "-c", "protocol.file.allow=always"}
-	out, err := git(dir, append(settings, args...)...)
+	out, err := exec.Command("git", append(append(settings, "-C", dir), args...)...).Output()
 	if err != nil {
 		r.t.Fatal(args, err)
 	}
-	return out
+	return strings.TrimSpace(string(out))
 }
 
 // repo makes a repository with one commit.
@@ -1321,9 +1322,9 @@ func TestKeepLogsDeletesOldWorkersOnly(t *testing.T) {
 	}
 	r.write("state/hench/.DS_Store", "Finder's")
 	r.ok("hold", "start", "lost")
-	files := (&worker{dir: filepath.Join(r.root, "state/hench/lost")}).files(1)
-	until(t, "the agent", func() bool { return proc.Recorded(files.agent) != 0 })
-	end(t, proc.Recorded(files.run), proc.Recorded(files.agent))
+	files := (&worker.Worker{Dir: filepath.Join(r.root, "state/hench/lost")}).Files(1)
+	until(t, "the agent", func() bool { return proc.Recorded(files.Agent) != 0 })
+	end(t, proc.Recorded(files.Run), proc.Recorded(files.Agent))
 	past := time.Now().Add(-48 * time.Hour)
 	until(t, "the end", func() bool { return strings.Contains(r.run("", "wait", "lost", "--for", "0s").out, "ended") })
 	if err := os.Chtimes(filepath.Join(r.root, "state/hench/lost/log-1.jsonl"), past, past); err != nil {

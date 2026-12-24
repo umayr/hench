@@ -16,6 +16,7 @@ import (
 	"github.com/umayr/hench/internal/acp"
 	"github.com/umayr/hench/internal/config"
 	"github.com/umayr/hench/internal/disk"
+	"github.com/umayr/hench/internal/worker"
 )
 
 // piAgent runs Pi as `pi -p --mode json`. Pi has no mode that checks its commands,
@@ -24,7 +25,7 @@ type piAgent struct{ config.Agent }
 
 // prepare takes the model and effort from a profile when the settings name a file of
 // them. Then no worker can use a model that isn't in it.
-func (p piAgent) prepare(w *worker) error {
+func (p piAgent) prepare(w *worker.Worker) error {
 	if p.Profiles == "" {
 		return nil
 	}
@@ -54,9 +55,9 @@ func (p piAgent) prepare(w *worker) error {
 	return nil
 }
 
-func (p piAgent) args(w *worker) ([]string, error) {
+func (p piAgent) args(w *worker.Worker, fresh bool) ([]string, error) {
 	args := []string{"-p", "--mode", "json", "--session-id", w.Session}
-	if w.fresh {
+	if fresh {
 		args = append(args, "--name", w.Name)
 	}
 	if w.Model != "" {
@@ -104,18 +105,18 @@ func piProvider(model string) ([]string, error) {
 	return args, nil
 }
 
-func (p piAgent) run(t *turn) result {
-	args, err := p.args(t.worker)
+func (p piAgent) run(t *turn) worker.Result {
+	args, err := p.args(t.Worker, t.fresh)
 	if err == nil && t.Schema != nil {
 		var brief []byte
-		if brief, err = os.ReadFile(t.files.brief); err == nil {
-			t.files.brief += ".schema"
-			err = os.WriteFile(t.files.brief, []byte(withSchema(string(brief), t.Schema)), 0o600)
+		if brief, err = os.ReadFile(t.files.Brief); err == nil {
+			t.files.Brief += ".schema"
+			err = os.WriteFile(t.files.Brief, []byte(withSchema(string(brief), t.Schema)), 0o600)
 		}
 	}
 	if err != nil {
 		t.complain("%v", err)
-		return result{Reason: err.Error()}
+		return worker.Result{Reason: err.Error()}
 	}
 	cmd := exec.Command(p.Program("pi"), args...)
 	t.noise = piNoise
@@ -280,8 +281,8 @@ func (p *piReader) toolResult(event piEvent) {
 
 // outcome is how the turn ended. Pi exits with 0 whatever happened, so its last
 // message says how it went.
-func (p *piReader) outcome(exit string) result {
-	r := result{Usage: &p.usage}
+func (p *piReader) outcome(exit string) worker.Result {
+	r := worker.Result{Usage: &p.usage}
 	var text []string
 	for _, part := range p.last.Content {
 		if part.Type == "text" {

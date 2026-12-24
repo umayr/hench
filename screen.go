@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/umayr/hench/internal/transcript"
 )
 
 const wheelRows = 3
@@ -32,30 +33,30 @@ var help = [][2]string{
 type screen struct {
 	looks         looks
 	cwd, title    string
-	transcript    *transcript
+	transcript    *transcript.Transcript
 	columns, rows int
 
 	top      int
 	follow   bool
-	selected *item
+	selected *transcript.Item
 	pressed  int
 	status   string
-	state    state
+	state    transcript.State
 	help     bool
 	back     bool // It was opened from the list, and Esc goes back there.
 	note     string
 	replying bool // A message to the worker is being typed.
 	draft    string
 	found    string // What was searched for, and in which item.
-	foundIn  *item
-	cache    map[*item]cached
+	foundIn  *transcript.Item
+	cache    map[*transcript.Item]cached
 	loaders  []loader
 }
 
 // loader is where the last drawing has one, and the state of its row.
 type loader struct {
 	x, y  int
-	state state
+	state transcript.State
 }
 
 type cached struct {
@@ -63,10 +64,10 @@ type cached struct {
 	rows []row
 }
 
-func newScreen(t *transcript, l looks, cwd, title string) *screen {
+func newScreen(t *transcript.Transcript, l looks, cwd, title string) *screen {
 	return &screen{
 		looks: l, cwd: cwd, title: title, transcript: t, columns: 80, rows: 24, follow: true, pressed: -1,
-		status: l[running].paint("● running"), state: running, cache: map[*item]cached{},
+		status: l[transcript.Running].paint("● running"), state: transcript.Running, cache: map[*transcript.Item]cached{},
 	}
 }
 
@@ -76,15 +77,15 @@ func (s *screen) painter() painter { return painter{looks: s.looks, cwd: s.cwd, 
 // change, so each item's rows are kept until something in it does.
 func (s *screen) layout() []row {
 	p := s.painter()
-	return layout(s.transcript.items, func(i *item) []row {
+	return layout(s.transcript.Items, func(i *transcript.Item) []row {
 		var key strings.Builder
-		fmt.Fprint(&key, s.columns, i.active, len(i.text))
-		for n := -1; n < len(i.calls); n++ {
+		fmt.Fprint(&key, s.columns, i.Active, len(i.Text))
+		for n := -1; n < len(i.Calls); n++ {
 			each := i
 			if n >= 0 {
-				each = i.calls[n]
+				each = i.Calls[n]
 			}
-			fmt.Fprint(&key, " ", each.open, each.state(), len(each.result()), len(each.title), len(each.input), each.answered)
+			fmt.Fprint(&key, " ", each.Open, each.State(), len(each.Result()), len(each.Title), len(each.Input), each.Answered)
 		}
 		hit, found := s.cache[i]
 		if !found || hit.key != key.String() {
@@ -143,12 +144,12 @@ func (s *screen) settle(count int) {
 	}
 }
 
-func (s *screen) toggle(i *item) {
-	if i == nil || i.isMessage() {
+func (s *screen) toggle(i *transcript.Item) {
+	if i == nil || i.IsMessage() {
 		return
 	}
 	s.settle(len(s.layout()))
-	i.open = !i.open
+	i.Open = !i.Open
 	s.selected = i
 	all := s.layout()
 	at := 0
@@ -157,24 +158,24 @@ func (s *screen) toggle(i *item) {
 	}
 	// Keep the clicked line still, unless closing left it above the screen.
 	s.scrollTo(min(s.top, at), len(all))
-	if i.open {
+	if i.Open {
 		s.follow = false
 	}
 }
 
 // show opens what a line that was searched for is in, and scrolls to it.
 func (s *screen) show(h hit) {
-	items := s.transcript.items
+	items := s.transcript.Items
 	if h.item >= len(items) {
 		return
 	}
 	at := items[h.item]
-	at.open = !at.isMessage()
-	if h.call >= 0 && h.call < len(at.calls) && len(at.calls) > 1 {
-		at = at.calls[h.call]
-		at.open = true
+	at.Open = !at.IsMessage()
+	if h.call >= 0 && h.call < len(at.Calls) && len(at.Calls) > 1 {
+		at = at.Calls[h.call]
+		at.Open = true
 	}
-	if !at.isMessage() {
+	if !at.IsMessage() {
 		s.selected = at
 	}
 	all := s.layout()
@@ -261,14 +262,14 @@ func (s *screen) key(name string) {
 // spin swaps the mark of a running row at y, and only the mark, for a frame of the
 // loader.
 func (s *screen) spin(text string, frame, y int) string {
-	mark := "\x1b[" + s.looks[running].fore + "m●"
+	mark := "\x1b[" + s.looks[transcript.Running].fore + "m●"
 	before, after, found := strings.Cut(text, mark)
 	if !found || strings.TrimSpace(before) != "" {
 		return text
 	}
 	at := loader{x: len(before), y: y, state: s.state}
 	if y > 0 && y <= s.height() {
-		at.state = running
+		at.state = transcript.Running
 	}
 	s.loaders = append(s.loaders, at)
 	return before + strings.TrimSuffix(mark, "●") + spinner[frame%len(spinner)] + after
@@ -281,7 +282,7 @@ func (s *screen) turn(frame int) string { return s.looks.turn(s.loaders, frame) 
 func (l looks) turn(all []loader, frame int) string {
 	var out strings.Builder
 	for _, each := range all {
-		glyph := row{text: l[running].paint(spinner[frame%len(spinner)]), state: each.state}
+		glyph := row{text: l[transcript.Running].paint(spinner[frame%len(spinner)]), state: each.state}
 		out.WriteString(ansi.SaveCursor + ansi.CursorPosition(each.x+1, each.y+1) + l.paint(glyph, 1) + ansi.RestoreCursor)
 	}
 	return out.String()
@@ -303,7 +304,7 @@ func (s *screen) draw(frame int) []string {
 			continue
 		}
 		r := all[s.top+n]
-		if r.state == running {
+		if r.state == transcript.Running {
 			r.text = s.spin(r.text, frame, n+1)
 		}
 		if r.first && r.item == s.selected {
@@ -344,7 +345,7 @@ func (s *screen) footer(frame, below int) []string {
 	} else if s.back {
 		right = "Esc back · ? help"
 	}
-	if s.state == asking {
+	if s.state == transcript.Asking {
 		right = "r reply · " + right
 	}
 	if space := s.columns - ansi.StringWidth(left) - ansi.StringWidth(right) - 2; space > 0 {

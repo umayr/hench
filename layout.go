@@ -11,6 +11,8 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/umayr/hench/internal/config"
+	"github.com/umayr/hench/internal/transcript"
+	"github.com/umayr/hench/internal/worker"
 )
 
 // What a pane shows. A message and the calls after it are one step: closed, one line
@@ -166,7 +168,7 @@ type look struct {
 	mark, fore, back, text string
 }
 
-type looks map[state]look
+type looks map[transcript.State]look
 
 // The default colours' backgrounds on the default one, tuned by eye.
 var backs = map[string][3]int{
@@ -194,12 +196,12 @@ func looksOf(v config.View) looks {
 		return look{mark: mark, fore: "38;" + code(own), back: "48;" + code(back), text: text}
 	}
 	return looks{
-		running:   tinted("●", v.Running),
-		succeeded: tinted("✓", v.OK),
-		failed:    tinted("✗", v.Failed),
-		mixed:     tinted("!", v.Mixed),
-		asking:    tinted("?", v.Mixed),
-		stopped:   {mark: "■", fore: "2", back: "48;" + code(backdrop), text: text},
+		transcript.Running:   tinted("●", v.Running),
+		transcript.Succeeded: tinted("✓", v.OK),
+		transcript.Failed:    tinted("✗", v.Failed),
+		transcript.Mixed:     tinted("!", v.Mixed),
+		transcript.Asking:    tinted("?", v.Mixed),
+		transcript.Stopped:   {mark: "■", fore: "2", back: "48;" + code(backdrop), text: text},
 	}
 }
 
@@ -213,15 +215,15 @@ func (l look) paint(text string) string {
 // row is one line of the view. A click on it opens item.
 type row struct {
 	text  string
-	item  *item
-	state state
+	item  *transcript.Item
+	state transcript.State
 	first bool // The line of its item that can be selected.
 }
 
 // paint is a row ready to print, on the background of its state if it has one. It
 // fills width columns, or the whole line when width is 0.
 func (l looks) paint(r row, width int) string {
-	if r.state == plain {
+	if r.state == transcript.Plain {
 		return r.text
 	}
 	// The background is the same in any theme, so the text on it is too.
@@ -265,19 +267,19 @@ var (
 	exitLine = regexp.MustCompile(`^Exit code (\d+)$`)
 )
 
-func (p painter) failure(call *item) string {
-	if call.outlived {
+func (p painter) failure(call *transcript.Item) string {
+	if call.Outlived {
 		return "failed in the background"
 	}
 	var lines []string
-	for line := range strings.SplitSeq(call.result(), "\n") {
+	for line := range strings.SplitSeq(call.Result(), "\n") {
 		if strings.TrimSpace(line) != "" {
 			lines = append(lines, strings.TrimSpace(line))
 		}
 	}
 	code := ""
-	if call.terminal != nil && call.terminal.exit != nil && call.terminal.exit.ExitCode != nil {
-		code = strconv.Itoa(*call.terminal.exit.ExitCode)
+	if call.Terminal != nil && call.Terminal.Exit != nil && call.Terminal.Exit.ExitCode != nil {
+		code = strconv.Itoa(*call.Terminal.Exit.ExitCode)
 	}
 	if len(lines) > 0 {
 		if found := exitLine.FindStringSubmatch(lines[0]); found != nil {
@@ -300,26 +302,26 @@ func (p painter) failure(call *item) string {
 }
 
 // about says what a call does, in one line.
-func (p painter) about(call *item) string {
+func (p painter) about(call *transcript.Item) string {
 	for _, key := range []string{"description", "file_path", "pattern", "query"} {
-		if text := call.inputText(key); text != "" {
+		if text := call.InputText(key); text != "" {
 			return spaces.ReplaceAllString(p.short(text), " ")
 		}
 	}
-	if command := call.command(); command != "" {
+	if command := call.Command(); command != "" {
 		command = cdHere.ReplaceAllString(strings.TrimSpace(p.short(command)), "")
 		return "$ " + spaces.ReplaceAllString(newlines.ReplaceAllString(command, " ↵ "), " ")
 	}
-	if call.title != call.name {
-		return spaces.ReplaceAllString(p.short(call.title), " ")
+	if call.Title != call.Name {
+		return spaces.ReplaceAllString(p.short(call.Title), " ")
 	}
 	return ""
 }
 
-func (p painter) callRows(call *item, indent string) []string {
-	name, about, state := toolName(call.name), p.about(call), call.state()
+func (p painter) callRows(call *transcript.Item, indent string) []string {
+	name, about, state := toolName(call.Name), p.about(call), call.State()
 	colour := dim
-	if state == failed {
+	if state == transcript.Failed {
 		// Why comes before what, since only one line is certain to show.
 		about = strings.TrimSuffix(p.failure(call)+" · "+about, " · ")
 		colour = red
@@ -327,14 +329,14 @@ func (p painter) callRows(call *item, indent string) []string {
 	look := p.looks[state]
 	rest := cut(about, p.width-len(indent)-ansi.StringWidth(name)-3)
 	rows := []string{indent + look.paint(look.mark+" "+name) + " " + colour(rest)}
-	if call.open {
+	if call.Open {
 		rows = append(rows, p.detail(call, indent)...)
 	}
 	return rows
 }
 
 // detail is a call's whole input and output.
-func (p painter) detail(call *item, indent string) []string {
+func (p painter) detail(call *transcript.Item, indent string) []string {
 	var rows []string
 	body := func(text string, colour func(string) string) {
 		for line := range strings.SplitSeq(strings.TrimRight(clean(text), "\n"), "\n") {
@@ -346,35 +348,35 @@ func (p painter) detail(call *item, indent string) []string {
 			}
 		}
 	}
-	_, isEdit := call.input["old_string"]
-	_, isWrite := call.input["content"]
+	_, isEdit := call.Input["old_string"]
+	_, isWrite := call.Input["content"]
 	switch {
-	case call.command() != "":
-		body(call.command(), yellow)
+	case call.Command() != "":
+		body(call.Command(), yellow)
 	case isEdit:
-		body(call.inputText("old_string"), red)
-		body(call.inputText("new_string"), green)
+		body(call.InputText("old_string"), red)
+		body(call.InputText("new_string"), green)
 	case isWrite:
-		body(call.inputText("content"), green)
-	case call.before+call.after != "":
-		if call.before != "" {
-			body(call.before, red)
+		body(call.InputText("content"), green)
+	case call.Before+call.After != "":
+		if call.Before != "" {
+			body(call.Before, red)
 		}
-		body(call.after, green)
-	case len(call.input) > 0:
-		data, _ := json.MarshalIndent(call.input, "", "  ")
+		body(call.After, green)
+	case len(call.Input) > 0:
+		data, _ := json.MarshalIndent(call.Input, "", "  ")
 		body(string(data), yellow)
 	default:
-		body(call.title, yellow)
+		body(call.Title, yellow)
 	}
 	rows = append(rows, indent+"  "+dim("├─"))
-	output := strings.TrimSpace(call.result())
+	output := strings.TrimSpace(call.Result())
 	switch {
 	case output != "":
-		body(call.result(), nil)
-	case call.answered:
+		body(call.Result(), nil)
+	case call.Answered:
 		body("(no output)", nil)
-	case call.state() == running:
+	case call.State() == transcript.Running:
 		body("(still running)", nil)
 	default:
 		body("(no result)", nil)
@@ -383,11 +385,11 @@ func (p painter) detail(call *item, indent string) []string {
 }
 
 // tally names the tools a step used, as `Bash ×2 + Edit`.
-func tally(calls []*item) string {
+func tally(calls []*transcript.Item) string {
 	var names []string
 	count := map[string]int{}
 	for _, call := range calls {
-		name := toolName(call.name)
+		name := toolName(call.Name)
 		if count[name] == 0 {
 			names = append(names, name)
 		}
@@ -406,24 +408,24 @@ func tally(calls []*item) string {
 	return strings.Join(names, " + ") + more
 }
 
-func (p painter) stepRows(step *item) []row {
-	itsState := step.state()
+func (p painter) stepRows(step *transcript.Item) []row {
+	itsState := step.State()
 	look := p.looks[itsState]
 	// The arrow and the counts tell a step of several calls from a single call.
-	several := len(step.calls) > 1
-	tools := tally(step.calls) + ":"
-	if several && step.open {
+	several := len(step.Calls) > 1
+	tools := tally(step.Calls) + ":"
+	if several && step.Open {
 		tools = "▼ " + tools
 	} else if several {
 		tools = "▶ " + tools
 	}
 	start := ansi.StringWidth(tools) + 5
 	limit := p.width - start - 2
-	if step.open {
+	if step.Open {
 		limit = min(limit, 110)
 	}
-	lines := markdown(step.text, max(10, limit))
-	if !step.open && len(lines) > 1 {
+	lines := markdown(step.Text, max(10, limit))
+	if !step.Open && len(lines) > 1 {
 		lines = []string{lines[0] + dim(" …")}
 	}
 	var rows []row
@@ -438,35 +440,35 @@ func (p painter) stepRows(step *item) []row {
 	rows[0].first = true
 	const nested = "    "
 	switch {
-	case several && step.open:
-		for _, call := range step.calls {
+	case several && step.Open:
+		for _, call := range step.Calls {
 			for i, text := range p.callRows(call, nested) {
-				rows = append(rows, row{text: text, item: call, state: call.state(), first: i == 0})
+				rows = append(rows, row{text: text, item: call, state: call.State(), first: i == 0})
 			}
 		}
-	case several && itsState == running:
+	case several && itsState == transcript.Running:
 		// While it runs, the call it's on shows too.
-		now := *step.calls[len(step.calls)-1]
-		for _, call := range step.calls {
-			if call.state() == running {
+		now := *step.Calls[len(step.Calls)-1]
+		for _, call := range step.Calls {
+			if call.State() == transcript.Running {
 				now = *call
 			}
 		}
-		now.open = false
+		now.Open = false
 		add(p.callRows(&now, nested)[0])
-	case !several && step.open:
-		call := step.calls[0]
+	case !several && step.Open:
+		call := step.Calls[0]
 		// The tool is named above, so only the file is missing from an edit's detail.
-		_, isEdit := call.input["old_string"]
-		_, isWrite := call.input["content"]
-		if file := call.inputText("file_path"); file != "" && (isEdit || isWrite) {
+		_, isEdit := call.Input["old_string"]
+		_, isWrite := call.Input["content"]
+		if file := call.InputText("file_path"); file != "" && (isEdit || isWrite) {
 			add(nested + dim(cut(p.short(file), p.width-4)))
 		}
 		for _, text := range p.detail(call, "  ") {
 			add(text)
 		}
-	case !several && step.calls[0].state() == failed:
-		add(nested + red(cut(p.failure(step.calls[0]), p.width-4)))
+	case !several && step.Calls[0].State() == transcript.Failed:
+		add(nested + red(cut(p.failure(step.Calls[0]), p.width-4)))
 	}
 	return rows
 }
@@ -475,30 +477,30 @@ func (p painter) stepRows(step *item) []row {
 const toldLines = 3
 
 // toldRows are what the agent was told: its brief, or a later message.
-func (p painter) toldRows(i *item) []row {
-	lines := markdown(i.text, min(p.width-6, 110))
+func (p painter) toldRows(i *transcript.Item) []row {
+	lines := markdown(i.Text, min(p.width-6, 110))
 	mark := "  "
 	if len(lines) > toldLines+1 {
 		mark = "▼ "
-		if !i.open {
+		if !i.Open {
 			more := len(lines) - toldLines
 			mark, lines = "▶ ", append(lines[:toldLines:toldLines], dim(fmt.Sprintf("… %d more lines", more)))
 		}
 	}
-	rows := []row{{text: "  " + dim(mark) + bold(i.told), item: i, state: i.state(), first: true}}
+	rows := []row{{text: "  " + dim(mark) + bold(i.Told), item: i, state: i.State(), first: true}}
 	for _, line := range lines {
-		rows = append(rows, row{text: "    " + line, item: i, state: i.state()})
+		rows = append(rows, row{text: "    " + line, item: i, state: i.State()})
 	}
 	return rows
 }
 
 // rows are the lines of one item.
-func (p painter) rows(i *item) []row {
+func (p painter) rows(i *transcript.Item) []row {
 	p.width = max(30, p.width)
 	// Messages don't fill a wide pane: very long lines are hard to read.
-	if i.isMessage() {
+	if i.IsMessage() {
 		var rows []row
-		for _, text := range markdown(i.text, min(p.width-4, 110)) {
+		for _, text := range markdown(i.Text, min(p.width-4, 110)) {
 			if text != "" {
 				text = "  " + text
 			}
@@ -508,23 +510,23 @@ func (p painter) rows(i *item) []row {
 	}
 	// Two columns stay clear on the right, as the marks leave on the left.
 	p.width -= 2
-	if i.told != "" {
+	if i.Told != "" {
 		return p.toldRows(i)
 	}
-	if !i.isCall {
+	if !i.IsCall {
 		return p.stepRows(i)
 	}
 	var rows []row
 	for n, text := range p.callRows(i, "  ") {
-		rows = append(rows, row{text: text, item: i, state: i.state(), first: n == 0})
+		rows = append(rows, row{text: text, item: i, state: i.State(), first: n == 0})
 	}
 	return rows
 }
 
 // layout is all rows, with a blank one around messages and steps. A step, or a run of
 // calls with no message, also gets a row of its own background above and below.
-func layout(items []*item, rowsOf func(*item) []row) []row {
-	alone := func(at int) bool { return at >= 0 && at < len(items) && items[at].isCall }
+func layout(items []*transcript.Item, rowsOf func(*transcript.Item) []row) []row {
+	alone := func(at int) bool { return at >= 0 && at < len(items) && items[at].IsCall }
 	pad := func(r row) row { return row{item: r.item, state: r.state} }
 	var all []row
 	for at, each := range items {
@@ -536,18 +538,18 @@ func layout(items []*item, rowsOf func(*item) []row) []row {
 		if len(all) > 0 && !joinsAbove {
 			all = append(all, row{})
 		}
-		if !joinsAbove && !each.isMessage() {
+		if !joinsAbove && !each.IsMessage() {
 			all = append(all, pad(rows[0]))
 		}
 		all = append(all, rows...)
-		if !joinsBelow && !each.isMessage() {
+		if !joinsBelow && !each.IsMessage() {
 			all = append(all, pad(rows[len(rows)-1]))
 		}
 	}
 	return all
 }
 
-func header(w *worker, turn int) string {
+func header(w *worker.Worker, turn int) string {
 	home, _ := os.UserHomeDir()
 	parts := []string{}
 	for _, part := range []string{w.Agent, w.Model, strings.Replace(w.Cwd, home, "~", 1)} {
@@ -562,7 +564,7 @@ func header(w *worker, turn int) string {
 }
 
 // windowTitle names the worker where many programs are listed, such as Rex's sidebar.
-func windowTitle(w *worker) string {
+func windowTitle(w *worker.Worker) string {
 	model := w.Model[strings.LastIndexByte(w.Model, '/')+1:]
 	if model == "" {
 		model = w.Agent
@@ -571,7 +573,7 @@ func windowTitle(w *worker) string {
 }
 
 // footer says how a turn ended.
-func footer(r result) string {
+func footer(r worker.Result) string {
 	took := ""
 	if r.DurationMS > 0 {
 		took = " in " + shortTime(time.Duration(r.DurationMS)*time.Millisecond)
@@ -579,9 +581,9 @@ func footer(r result) string {
 	text := red("✗ failed" + took + ": " + clean(r.Reason))
 	if r.OK {
 		text = green("✓ " + r.Reason + took)
-	} else if r.State == Asking {
+	} else if r.State == worker.Asking {
 		text = yellow("? " + r.Reason)
-	} else if r.State == Stopped {
+	} else if r.State == worker.Stopped {
 		text = "■ stopped" + took
 	}
 	if r.Usage != nil && r.Usage.Input > 0 {

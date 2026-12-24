@@ -1,4 +1,4 @@
-package main
+package worker
 
 import (
 	"errors"
@@ -26,7 +26,7 @@ func git(dir string, args ...string) (string, error) {
 
 // addWorktree gives the worker a folder and a branch of its own, both by its name,
 // from the commit its folder is on. It works in the same place inside the new one.
-func (w *worker) addWorktree(folder string) error {
+func (w *Worker) addWorktree(folder string) error {
 	found, err := git(w.Cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
 		return err
@@ -54,9 +54,9 @@ func (w *worker) addWorktree(folder string) error {
 	return nil
 }
 
-// worktreeGone says whether nothing is left of the worktree: it was never made, or it
+// WorktreeGone says whether nothing is left of the worktree: it was never made, or it
 // was deleted with its repository.
-func (w *worker) worktreeGone() bool {
+func (w *Worker) WorktreeGone() bool {
 	_, folder := os.Stat(w.Worktree)
 	_, repo := os.Stat(w.Repo)
 	return w.Worktree == "" || errors.Is(folder, fs.ErrNotExist) && errors.Is(repo, fs.ErrNotExist)
@@ -77,8 +77,8 @@ func submodules(dir string) ([]string, error) {
 
 // unsaved says what would be lost with the worker's folder and branch, if anything.
 // Branches that are to be deleted with it save nothing.
-func (w *worker) unsaved(ignoredToo bool, deleted []*worker) (string, error) {
-	if w.worktreeGone() {
+func (w *Worker) unsaved(ignoredToo bool, deleted []*Worker) (string, error) {
+	if w.WorktreeGone() {
 		return "", nil
 	}
 	var refs, ignored []string
@@ -152,14 +152,14 @@ func (w *worker) unsaved(ignoredToo bool, deleted []*worker) (string, error) {
 	return "", nil
 }
 
-func (w *worker) hasBranch() bool {
+func (w *Worker) hasBranch() bool {
 	_, err := git(w.Repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+w.Branch)
 	return err == nil
 }
 
 // removeWorktree deletes the folder and the branch. Ask unsaved first.
-func (w *worker) removeWorktree() error {
-	if w.worktreeGone() {
+func (w *Worker) removeWorktree() error {
+	if w.WorktreeGone() {
 		return nil
 	}
 	if _, err := os.Stat(w.Worktree); err == nil {
@@ -169,7 +169,7 @@ func (w *worker) removeWorktree() error {
 		}
 		args := []string{"worktree", "remove", w.Worktree}
 		if len(modules) > 0 {
-			// Git doesn't remove these otherwise. Without it, git checks for changes once more.
+			// git doesn't remove these otherwise. Without it, git checks for changes once more.
 			args = append(args, "--force")
 		}
 		if _, err := git(w.Repo, args...); err != nil {
@@ -185,8 +185,8 @@ func (w *worker) removeWorktree() error {
 	return err
 }
 
-// checkUnsaved fails when deleting the workers would lose any work.
-func checkUnsaved(all []*worker, ignoredToo bool) error {
+// CheckUnsaved fails when deleting the workers would lose any work.
+func CheckUnsaved(all []*Worker, ignoredToo bool) error {
 	for _, w := range all {
 		left, err := w.unsaved(ignoredToo, all)
 		switch {
@@ -201,12 +201,12 @@ func checkUnsaved(all []*worker, ignoredToo bool) error {
 	return nil
 }
 
-// delete removes the worker and, unless it's to be kept, its worktree. Ask checkUnsaved first.
-func (w *worker) delete(c *config.Config, keepWorktree bool) error {
+// Delete removes the worker and, unless it's to be kept, its worktree. Ask CheckUnsaved first.
+func (w *Worker) Delete(c *config.Config, keepWorktree bool) error {
 	if !keepWorktree {
 		if err := w.removeWorktree(); err != nil {
 			return err
 		}
 	}
-	return w.remove(c)
+	return w.Remove(c)
 }

@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/umayr/hench/internal/worker"
 )
 
 // TestRealAgents runs the agents themselves, which the other tests only imitate, to
@@ -65,11 +67,11 @@ func TestRealAgents(t *testing.T) {
 // checkClaudeTools finds a tool that Claude renamed or dropped: it ignores names it
 // doesn't know.
 func checkClaudeTools(t *testing.T, name string) {
-	w, err := Load(name)
+	w, err := worker.Load(name)
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, _ := os.ReadFile(w.files(1).raw)
+	data, _ := os.ReadFile(w.Files(1).Raw)
 	for line := range strings.Lines(string(data)) {
 		var event struct {
 			Subtype string

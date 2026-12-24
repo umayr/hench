@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/umayr/hench/internal/worker"
 )
 
 const noMatch = "no answer matching the schema"
@@ -28,7 +29,7 @@ func withSchema(brief string, schema json.RawMessage) string {
 
 // matchSchema finds the JSON in an agent's last message and checks it. It fails the
 // result when there is none that fits.
-func matchSchema(r *result, schema json.RawMessage) {
+func matchSchema(r *worker.Result, schema json.RawMessage) {
 	if schema == nil || !r.OK {
 		return
 	}

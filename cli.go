@@ -12,6 +12,7 @@ import (
 	"github.com/charmbracelet/x/term"
 	"github.com/pelletier/go-toml/v2"
 	"github.com/umayr/hench/internal/config"
+	"github.com/umayr/hench/internal/worker"
 )
 
 type usageError string
@@ -87,7 +88,7 @@ func Run(args []string, b build) int {
 		return 0
 	case errors.As(err, &exit):
 		return int(exit)
-	case errors.As(err, &usage), errors.Is(err, ErrInvalidName):
+	case errors.As(err, &usage), errors.Is(err, worker.ErrInvalidName):
 		fmt.Fprintf(os.Stderr, "hench: %v\n", err)
 		return exitUsage
 	}
@@ -143,7 +144,7 @@ func (r runCmd) Run(b build) error { return Supervise(r.Dir, r.Turn, b.version) 
 type viewCmd runCmd
 
 func (v viewCmd) Run(c *config.Config) error {
-	w, err := Read(v.Dir)
+	w, err := worker.Read(v.Dir)
 	if err != nil {
 		return err
 	}

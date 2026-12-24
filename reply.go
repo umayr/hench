@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/umayr/hench/internal/proc"
+	"github.com/umayr/hench/internal/transcript"
+	"github.com/umayr/hench/internal/worker"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -16,12 +18,12 @@ import (
 func (m *model) startReply() {
 	f, s := m.follower, m.screen
 	switch {
-	case m.gone || filepath.Dir(f.worker.dir) == historyRoot():
+	case m.gone || filepath.Dir(f.Worker.Dir) == worker.HistoryRoot():
 		s.note = "It was deleted, so there's no session to go on with."
-	case !f.ended:
+	case !f.Ended:
 		s.note = "It's still running. It takes a message once its turn is over."
-	case f.worker.answered(f.turn):
-		s.note = f.worker.Name + " was sent a message since."
+	case f.Worker.Answered(f.Turn):
+		s.note = f.Worker.Name + " was sent a message since."
 	default:
 		s.replying = true
 	}
@@ -69,16 +71,16 @@ func (m *model) send() tea.Cmd {
 	if message == "" {
 		return nil
 	}
-	w, err := m.follower.worker.reply(m.follower.turn, message)
+	w, err := m.follower.Worker.Reply(m.follower.Turn, message)
 	if err != nil {
 		s.note = err.Error()
 		return nil
 	}
-	m.follower.next(w)
+	m.follower.Next(w)
 	m.frame, m.stopping = 0, false
 	s.replying, s.draft, s.follow = false, "", true
 	s.title = header(w, w.Turn)
-	s.status, s.state = s.looks[running].paint("● running"), running
+	s.status, s.state = s.looks[transcript.Running].paint("● running"), transcript.Running
 	return func() tea.Msg { return pollMsg{} }
 }
 

@@ -15,6 +15,8 @@ import (
 
 	"github.com/umayr/hench/internal/acp"
 	"github.com/umayr/hench/internal/config"
+	"github.com/umayr/hench/internal/transcript"
+	"github.com/umayr/hench/internal/worker"
 )
 
 // acpAgent runs any agent that speaks the Agent Client Protocol on its input and
@@ -29,7 +31,7 @@ var acpSettle = 3 * time.Second
 // a server the agent forgot. The settings can say otherwise.
 const acpBackground = time.Hour
 
-func (a acpAgent) prepare(w *worker) error {
+func (a acpAgent) prepare(w *worker.Worker) error {
 	if w.Light {
 		return fmt.Errorf("%s has no --light: hench can't change what an ACP agent loads", w.Agent)
 	}
@@ -52,7 +54,7 @@ type acpClient struct {
 	failure   *acp.RPCError
 	pending   []acp.Background
 	since     time.Time // When it went idle with work left in the background.
-	last      transcript
+	last      transcript.Transcript
 	usage     acp.Usage
 	denied    []string
 	message   int // For version 1, whose messages have no ids.
@@ -72,7 +74,7 @@ type rpcMessage struct {
 
 var errGone = errors.New("the agent ended")
 
-func (a acpAgent) run(t *turn) result {
+func (a acpAgent) run(t *turn) worker.Result {
 	c := &acpClient{
 		turn: t, config: a.Agent, waiting: map[int]chan rpcMessage{},
 		changed: make(chan struct{}, 1), gone: make(chan struct{}),
@@ -80,7 +82,7 @@ func (a acpAgent) run(t *turn) result {
 	cmd := exec.Command("/bin/sh", "-c", "exec "+a.ACP)
 	in, err := cmd.StdinPipe()
 	if err != nil {
-		return result{Reason: err.Error()}
+		return worker.Result{Reason: err.Error()}
 	}
 	c.in = in
 	lines := &lineWriter{line: func(line []byte) {
@@ -90,7 +92,7 @@ func (a acpAgent) run(t *turn) result {
 	cmd.Stdout = lines
 	if err := t.start(cmd); err != nil {
 		t.complain("%v", err)
-		return result{Reason: err.Error()}
+		return worker.Result{Reason: err.Error()}
 	}
 	ended := t.watchStop(cmd, func() { c.notify("session/cancel", map[string]any{"sessionId": t.Session}) })
 	var exit string
@@ -105,7 +107,7 @@ func (a acpAgent) run(t *turn) result {
 	_ = cmd.Process.Signal(syscall.SIGTERM)
 	select {
 	case <-c.gone:
-	case <-time.After(agentPatience):
+	case <-time.After(worker.AgentPatience):
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		<-c.gone
 	}
@@ -114,7 +116,7 @@ func (a acpAgent) run(t *turn) result {
 		t.family.Kill()
 	}
 
-	r := result{OK: err == nil, Report: c.last.lastMessage(), Denied: c.denied}
+	r := worker.Result{OK: err == nil, Report: c.last.LastMessage(), Denied: c.denied}
 	if c.usage != (acp.Usage{}) {
 		r.Usage = &c.usage
 	}
@@ -132,7 +134,7 @@ func (a acpAgent) run(t *turn) result {
 
 // converse opens the session, sends the brief and waits until the work is over.
 func (c *acpClient) converse() error {
-	brief, err := os.ReadFile(c.files.brief)
+	brief, err := os.ReadFile(c.files.Brief)
 	if err != nil {
 		return err
 	}
@@ -186,7 +188,7 @@ func (c *acpClient) converse() error {
 		c.Session = session.ID
 	}
 	c.mu.Unlock()
-	if err := c.save(); err != nil {
+	if err := c.Save(); err != nil {
 		return err
 	}
 
@@ -281,12 +283,12 @@ func (c *acpClient) untilOver() error {
 		case <-quiet:
 			c.mu.Lock()
 			defer c.mu.Unlock()
-			return stopError(c.last.stopReason, c.failure)
+			return stopError(c.last.StopReason, c.failure)
 		case <-tooLong:
 			c.complain("ended the turn: it left something running in the background for %s", limit)
 			c.mu.Lock()
 			defer c.mu.Unlock()
-			return stopError(c.last.stopReason, c.failure)
+			return stopError(c.last.StopReason, c.failure)
 		case <-c.changed:
 			c.mu.Lock()
 			quiet, tooLong = nil, nil
@@ -417,13 +419,13 @@ func (c *acpClient) update(params json.RawMessage) {
 	if u.Kind != "state_update" {
 		// Only messages matter for the report; outputs can be large.
 		if u.Kind == "agent_message_chunk" || u.Kind == "agent_message" {
-			c.last.add(p.Update)
+			c.last.Add(p.Update)
 		} else if u.Kind == "tool_call_update" || u.Kind == "tool_call" {
-			c.last.step = nil
+			c.last.Step = nil
 		}
 		return
 	}
-	c.last.add(p.Update)
+	c.last.Add(p.Update)
 	c.countLocked(u.Usage)
 	c.idle = u.State == "idle"
 	if c.idle && u.StopReason != "" {

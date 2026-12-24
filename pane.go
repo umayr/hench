@@ -10,6 +10,7 @@ import (
 
 	"github.com/umayr/hench/internal/config"
 	"github.com/umayr/hench/internal/proc"
+	"github.com/umayr/hench/internal/worker"
 )
 
 // opener is the command that opens a pane in the terminal the lead runs in.
@@ -29,7 +30,7 @@ func opener(p config.Pane) string {
 
 // openPane shows a turn in a pane of its own, if there's a terminal to open one in.
 // It returns what the terminal calls the pane.
-func openPane(c *config.Config, w *worker) (string, error) {
+func openPane(c *config.Config, w *worker.Worker) (string, error) {
 	open := opener(c.Pane)
 	if open == "" {
 		return "", nil
@@ -38,7 +39,7 @@ func openPane(c *config.Config, w *worker) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	view := strings.Join([]string{proc.Quote(self), "_view", proc.Quote(w.dir), strconv.Itoa(w.Turn)}, " ")
+	view := strings.Join([]string{proc.Quote(self), "_view", proc.Quote(w.Dir), strconv.Itoa(w.Turn)}, " ")
 	command := strings.NewReplacer("{name}", proc.Quote(w.Name), "{cwd}", proc.Quote(w.Cwd), "{view}", view).Replace(open)
 	out, err := exec.Command("/bin/sh", "-c", command).Output()
 	var failed *exec.ExitError

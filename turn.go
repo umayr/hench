@@ -20,16 +20,16 @@ import (
 	"github.com/umayr/hench/internal/config"
 	"github.com/umayr/hench/internal/disk"
 	"github.com/umayr/hench/internal/proc"
+	"github.com/umayr/hench/internal/transcript"
+	"github.com/umayr/hench/internal/worker"
 	"golang.org/x/sys/unix"
 )
 
-// How long an agent gets to stop on its own before it's killed.
-const agentPatience = 10 * time.Second
-
 // turn is one run of an agent, as the process that owns it sees it.
 type turn struct {
-	*worker
-	files            turnFiles
+	*worker.Worker
+	files            worker.TurnFiles
+	fresh            bool   // Whether the agent has no session yet.
 	version          string // Hench's own, for the agents that ask.
 	log, raw, errors *os.File
 	// Closed when someone asks the turn to stop.
@@ -47,22 +47,22 @@ type turn struct {
 // Supervise runs a turn from start to result. It is the whole life of a
 // `hench _run` process; panes and commands only read the files it writes.
 func Supervise(dir string, number int, version string) error {
-	w, err := Read(dir)
+	w, err := worker.Read(dir)
 	if err != nil {
 		return err
 	}
-	t := &turn{worker: w, files: w.files(number), version: version, stop: make(chan struct{})}
-	t.family.File = t.files.family
+	t := &turn{Worker: w, files: w.Files(number), version: version, stop: make(chan struct{})}
+	t.family.File = t.files.Family
 	// Opened only once, so a turn can't run twice.
-	if t.log, err = os.OpenFile(t.files.log, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600); err != nil {
+	if t.log, err = os.OpenFile(t.files.Log, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600); err != nil {
 		return err
 	}
-	for file, open := range map[string]**os.File{t.files.raw: &t.raw, t.files.errors: &t.errors} {
+	for file, open := range map[string]**os.File{t.files.Raw: &t.raw, t.files.Errors: &t.errors} {
 		if *open, err = os.OpenFile(file, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err != nil {
 			return err
 		}
 	}
-	if err := proc.Record(t.files.run, os.Getpid()); err != nil {
+	if err := proc.Record(t.files.Run, os.Getpid()); err != nil {
 		return err
 	}
 	signals := make(chan os.Signal, 1)
@@ -87,7 +87,7 @@ func Supervise(dir string, number int, version string) error {
 
 	began := time.Now()
 	settings, err := config.Load()
-	var r result
+	var r worker.Result
 	if err == nil {
 		var a agent
 		if a, err = newAgent(settings, w.Agent); err == nil {
@@ -103,7 +103,7 @@ func Supervise(dir string, number int, version string) error {
 	}
 	if err != nil {
 		t.complain("%v", err)
-		r = result{Reason: err.Error()}
+		r = worker.Result{Reason: err.Error()}
 	}
 	r.DurationMS = time.Since(began).Milliseconds()
 	if r.OK && t.Schema == nil {
@@ -111,20 +111,20 @@ func Supervise(dir string, number int, version string) error {
 	}
 	switch {
 	case r.Question != "":
-		r.OK, r.State, r.Reason = false, Asking, "needs an answer"
+		r.OK, r.State, r.Reason = false, worker.Asking, "needs an answer"
 	case r.OK:
-		r.State, r.Reason = Finished, "finished"
+		r.State, r.Reason = worker.Finished, "finished"
 	case t.tooLong.Load():
-		r.State, r.Reason = Failed, "reached its limit of "+w.Limit
+		r.State, r.Reason = worker.Failed, "reached its limit of "+w.Limit
 	case t.stopped():
-		r.State, r.Reason = Stopped, "stopped"
+		r.State, r.Reason = worker.Stopped, "stopped"
 	default:
-		r.State = Failed
+		r.State = worker.Failed
 	}
 	if r.Denied == nil {
 		r.Denied = []string{}
 	}
-	if err := disk.WriteJSON(t.files.result, r); err != nil {
+	if err := disk.WriteJSON(t.files.Result, r); err != nil {
 		return err
 	}
 	if err := runOnFinish(settings, w, r); err != nil {
@@ -138,7 +138,7 @@ func Supervise(dir string, number int, version string) error {
 // there may be no session to resume, so this turn starts one.
 func (t *turn) catchUp() error {
 	last := t.Turn - 1
-	for last > 0 && !heard(t.worker, last) {
+	for last > 0 && !heard(t.Worker, last) {
 		last--
 	}
 	t.fresh = last == 0
@@ -147,36 +147,36 @@ func (t *turn) catchUp() error {
 	}
 	var briefs []string
 	for n := last + 1; n <= t.Turn; n++ {
-		text, err := os.ReadFile(t.worker.files(n).brief)
+		text, err := os.ReadFile(t.Worker.Files(n).Brief)
 		if err != nil {
 			return err
 		}
 		briefs = append(briefs, strings.TrimSpace(string(text)))
 	}
-	t.files.brief += ".all"
-	if err := os.WriteFile(t.files.brief, []byte(strings.Join(briefs, "\n\n")+"\n"), 0o600); err != nil {
+	t.files.Brief += ".all"
+	if err := os.WriteFile(t.files.Brief, []byte(strings.Join(briefs, "\n\n")+"\n"), 0o600); err != nil {
 		return err
 	}
 	if !t.fresh {
 		return nil
 	}
-	t.Session = uuid()
-	return t.save()
+	t.Session = worker.NewSession()
+	return t.Save()
 }
 
 // heard says whether the agent did or said anything in a turn.
-func heard(w *worker, turn int) bool {
-	r, _ := w.status(turn)
-	found := r.OK || r.State == Asking || r.State == Failed && r.Report != ""
-	log := tail{path: w.files(turn).log}
-	log.each(func(line []byte) {
+func heard(w *worker.Worker, turn int) bool {
+	r, _ := w.Status(turn)
+	found := r.OK || r.State == worker.Asking || r.State == worker.Failed && r.Report != ""
+	log := transcript.Tail{Path: w.Files(turn).Log}
+	log.Each(func(line []byte) {
 		var n acp.Notification
 		var u acp.Update
 		if !found && json.Unmarshal(line, &n) == nil && json.Unmarshal(n.Params.Update, &u) == nil {
 			found = strings.HasPrefix(u.Kind, "agent_") || strings.HasPrefix(u.Kind, "tool_call")
 		}
 	})
-	_ = log.file.Close()
+	log.Close()
 	return found
 }
 
@@ -233,7 +233,7 @@ func (t *turn) start(cmd *exec.Cmd) error {
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("could not run %s in %s: %w", cmd.Args[0], t.Cwd, err)
 	}
-	return proc.Record(t.files.agent, cmd.Process.Pid)
+	return proc.Record(t.files.Agent, cmd.Process.Pid)
 }
 
 // watchStop asks for a stop with ask once someone wants one, and kills the agent
@@ -259,7 +259,7 @@ func (t *turn) watchStop(cmd *exec.Cmd, ask func()) func() {
 		go ask() // The agent may not be reading.
 		select {
 		case <-ended:
-		case <-time.After(agentPatience):
+		case <-time.After(worker.AgentPatience):
 		}
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	}()
@@ -273,7 +273,7 @@ func (t *turn) watchStop(cmd *exec.Cmd, ask func()) func() {
 // per line, until it exits. It returns the exit status, empty when that's 0, or why
 // it could not run.
 func (t *turn) stream(cmd *exec.Cmd, stop syscall.Signal, read func(line []byte)) string {
-	brief, err := os.Open(t.files.brief)
+	brief, err := os.Open(t.files.Brief)
 	if err != nil {
 		t.complain("%v", err)
 		return err.Error()
@@ -342,13 +342,13 @@ func (w *lineWriter) flush() {
 }
 
 // runOnFinish runs the user's on_finish command.
-func runOnFinish(c *config.Config, w *worker, r result) error {
+func runOnFinish(c *config.Config, w *worker.Worker, r worker.Result) error {
 	if c.OnFinish == "" {
 		return nil
 	}
 	cmd := exec.Command("/bin/sh", "-c", c.OnFinish)
-	cmd.Dir = w.dir
+	cmd.Dir = w.Dir
 	cmd.Env = append(os.Environ(), "HENCH_NAME="+w.Name, "HENCH_STATE="+string(r.State),
-		"HENCH_REASON="+r.Reason, "HENCH_CWD="+w.Cwd, "HENCH_DIR="+w.dir)
+		"HENCH_REASON="+r.Reason, "HENCH_CWD="+w.Cwd, "HENCH_DIR="+w.Dir)
 	return cmd.Run()
 }

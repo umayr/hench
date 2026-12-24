@@ -11,6 +11,8 @@ import (
 	"github.com/umayr/hench/internal/config"
 	"github.com/umayr/hench/internal/disk"
 	"github.com/umayr/hench/internal/proc"
+	"github.com/umayr/hench/internal/transcript"
+	"github.com/umayr/hench/internal/worker"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -77,29 +79,29 @@ func TestOldWorkersGoToTheHistoryToo(t *testing.T) {
 func browserOf(t *testing.T) *browser {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	home, _ := os.UserHomeDir()
-	add := func(dir, name string, r *result, brief string, old time.Duration) {
-		w := &worker{Name: name, Agent: "claude", Model: "sonnet", Cwd: "/w/" + name, Turn: 1, dir: dir}
+	add := func(dir, name string, r *worker.Result, brief string, old time.Duration) {
+		w := &worker.Worker{Name: name, Agent: "claude", Model: "sonnet", Cwd: "/w/" + name, Turn: 1, Dir: dir}
 		if filepath.Base(dir) == "docs" {
 			w.Cwd = home + "/app/.worktree/docs"
 		}
 		_ = os.MkdirAll(dir, 0o700)
-		_ = w.save()
-		_ = os.WriteFile(w.files(1).brief, []byte(brief), 0o600)
-		_ = os.WriteFile(w.files(1).log, nil, 0o600)
+		_ = w.Save()
+		_ = os.WriteFile(w.Files(1).Brief, []byte(brief), 0o600)
+		_ = os.WriteFile(w.Files(1).Log, nil, 0o600)
 		if r == nil {
-			_ = proc.Record(w.files(1).run, os.Getpid())
+			_ = proc.Record(w.Files(1).Run, os.Getpid())
 			return
 		}
-		_ = disk.WriteJSON(w.files(1).result, r)
+		_ = disk.WriteJSON(w.Files(1).Result, r)
 		when := time.Now().Add(-old)
-		_ = os.Chtimes(w.files(1).result, when, when)
+		_ = os.Chtimes(w.Files(1).Result, when, when)
 	}
-	live := func(name string) string { return filepath.Join(Root(), name) }
+	live := func(name string) string { return filepath.Join(worker.Root(), name) }
 	add(live("apps"), "apps", nil, "# Check the **apps**\n\nMore.", 0)
-	add(live("docs"), "docs", &result{OK: true, State: "finished", Report: "\n## Docs are `done`\nx", DurationMS: 90_000}, "b", 3*time.Hour)
-	add(live("broken"), "broken", &result{State: "failed", Reason: "no\x1b[31m model"}, "b", time.Hour)
-	add(live("asks"), "asks", &result{State: "asking", Question: "Which port?"}, "b", 5*time.Hour)
-	add(filepath.Join(historyRoot(), "docs.1"), "docs", &result{OK: true, State: "finished", Report: "An older one."}, "b", 72*time.Hour)
+	add(live("docs"), "docs", &worker.Result{OK: true, State: "finished", Report: "\n## Docs are `done`\nx", DurationMS: 90_000}, "b", 3*time.Hour)
+	add(live("broken"), "broken", &worker.Result{State: "failed", Reason: "no\x1b[31m model"}, "b", time.Hour)
+	add(live("asks"), "asks", &worker.Result{State: "asking", Question: "Which port?"}, "b", 5*time.Hour)
+	add(filepath.Join(worker.HistoryRoot(), "docs.1"), "docs", &worker.Result{OK: true, State: "finished", Report: "An older one."}, "b", 72*time.Hour)
 	b := newBrowser(config.Default())
 	b.rows = 40
 	if err := b.load(); err != nil {
@@ -165,7 +167,7 @@ func TestBrowserIsATable(t *testing.T) {
 func TestBrowserPadsTheSelectedWorker(t *testing.T) {
 	b := browserOf(t)
 	// Half a row above and below, in the colour that the worker's own rows have behind them.
-	colour := strings.TrimPrefix(testLooks[asking].back, "48;2;")
+	colour := strings.TrimPrefix(testLooks[transcript.Asking].back, "48;2;")
 	card := func() (kinds string) {
 		for _, line := range b.draw() {
 			kind := " "
@@ -200,7 +202,7 @@ func TestBrowserOnlyTurnsTheLoadersOfRunningWorkers(t *testing.T) {
 	equal(t, len(b.loaders), 1)
 	at := b.loaders[0]
 	matches(t, strings.Split(ansi.Strip(before.Content), "\n")[at.y], `^  ⠋ apps`)
-	equal(t, listLoaders{browser: b}.String(), testLooks.turn([]loader{{x: 2, y: at.y, state: plain}}, 1))
+	equal(t, listLoaders{browser: b}.String(), testLooks.turn([]loader{{x: 2, y: at.y, state: transcript.Plain}}, 1))
 	b.press("a", "n", "s", "w", "e", "r")
 	b.View()
 	equal(t, len(b.loaders), 0)
@@ -250,7 +252,7 @@ func TestBrowserKeepsItsPlaceAsWorkersComeAndGo(t *testing.T) {
 	b.press("down", "down")
 	matches(t, shownBy(b), `› ✗ broken`)
 	c := &config.Config{History: "30d"}
-	if err := b.entries[0].worker.remove(c); err != nil {
+	if err := b.entries[0].worker.Remove(c); err != nil {
 		t.Fatal(err)
 	}
 	_, next := b.Update(refreshMsg{})
@@ -265,9 +267,9 @@ func TestBrowserKeepsItsPlaceAsWorkersComeAndGo(t *testing.T) {
 }
 
 func TestEscGoesBackToTheListOnlyWhenOpenedFromIt(t *testing.T) {
-	w := &worker{Name: "x", Turn: 1, dir: t.TempDir()}
-	f := NewFollower(w, 1, 1)
-	m := &model{follower: f, screen: newScreen(&f.transcript, testLooks, "/", "title")}
+	w := &worker.Worker{Name: "x", Turn: 1, Dir: t.TempDir()}
+	f := transcript.NewFollower(w, 1, 1)
+	m := &model{follower: f, screen: newScreen(&f.Transcript, testLooks, "/", "title")}
 	esc := func() bool {
 		_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
 		return cmd != nil

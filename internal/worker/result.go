@@ -1,4 +1,4 @@
-package main
+package worker
 
 import (
 	"encoding/json"
@@ -18,8 +18,8 @@ const (
 	Lost     State = "lost" // It ended without a result.
 )
 
-// result is how a turn ended, or that it hasn't.
-type result struct {
+// Result is how a turn ended, or that it hasn't.
+type Result struct {
 	OK         bool            `json:"ok"`
 	State      State           `json:"state"`
 	Reason     string          `json:"reason"`
@@ -31,10 +31,11 @@ type result struct {
 	Usage      *acp.Usage      `json:"usage,omitempty"`
 }
 
-func (r result) ended() bool { return r.State != Running }
+// Ended says whether the turn is over, however it went.
+func (r Result) Ended() bool { return r.State != Running }
 
-// text is the report, or its JSON when that was asked for.
-func (r result) text() string {
+// Text is the report, or its JSON when that was asked for.
+func (r Result) Text() string {
 	if r.Data != nil {
 		data, _ := json.MarshalIndent(r.Data, "", "  ")
 		return string(data)

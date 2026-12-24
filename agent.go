@@ -1,13 +1,16 @@
 package main
 
-import "github.com/umayr/hench/internal/config"
+import (
+	"github.com/umayr/hench/internal/config"
+	"github.com/umayr/hench/internal/worker"
+)
 
 // agent is a kind of coding agent: how to run a turn with it.
 type agent interface {
 	// prepare fills in the worker's model, and refuses what the agent can't do.
-	prepare(w *worker) error
+	prepare(w *worker.Worker) error
 	// run does one turn and says how it ended.
-	run(t *turn) result
+	run(t *turn) worker.Result
 }
 
 func newAgent(c *config.Config, name string) (agent, error) {
@@ -24,7 +27,7 @@ func newAgent(c *config.Config, name string) (agent, error) {
 }
 
 // Prepare fills in the worker's model for its agent, and refuses what that can't do.
-func Prepare(c *config.Config, w *worker) error {
+func Prepare(c *config.Config, w *worker.Worker) error {
 	a, err := newAgent(c, w.Agent)
 	if err != nil {
 		return err

@@ -17,21 +17,22 @@ import (
 	"github.com/umayr/hench/internal/acp"
 	"github.com/umayr/hench/internal/config"
 	"github.com/umayr/hench/internal/disk"
+	"github.com/umayr/hench/internal/worker"
 )
 
 // claudeAgent runs Claude Code as `claude -p`, in its auto permission mode.
 type claudeAgent struct{ config.Agent }
 
-func (c claudeAgent) prepare(w *worker) error {
+func (c claudeAgent) prepare(w *worker.Worker) error {
 	if w.Model == "" {
 		w.Model = "sonnet"
 	}
 	return nil
 }
 
-func (c claudeAgent) args(w *worker) ([]string, error) {
+func (c claudeAgent) args(w *worker.Worker, fresh bool) ([]string, error) {
 	args := []string{"-p"}
-	if w.fresh {
+	if fresh {
 		args = append(args, "--session-id", w.Session, "--name", w.Name)
 	} else {
 		args = append(args, "--resume", w.Session)
@@ -106,7 +107,7 @@ func claudeEnv() ([]string, error) {
 
 // claudeRules gives Claude the instructions it doesn't read itself: the AGENTS.md
 // files, and the user's own CLAUDE.md when the worker is light.
-func claudeRules(w *worker) ([]string, error) {
+func claudeRules(w *worker.Worker) ([]string, error) {
 	files := agentsFiles(w.Cwd)
 	if w.Light {
 		own, _ := filepath.Glob(filepath.Join(claudeHome(), "rules/*.md"))
@@ -126,7 +127,7 @@ func claudeRules(w *worker) ([]string, error) {
 	if rules.Len() == 0 {
 		return nil, nil
 	}
-	file := filepath.Join(w.dir, "rules.md")
+	file := filepath.Join(w.Dir, "rules.md")
 	return []string{"--append-system-prompt-file", file}, os.WriteFile(file, []byte(rules.String()), 0o600)
 }
 
@@ -165,17 +166,17 @@ func agentsFiles(cwd string) []string {
 	return nil
 }
 
-func (c claudeAgent) run(t *turn) result {
-	args, err := c.args(t.worker)
+func (c claudeAgent) run(t *turn) worker.Result {
+	args, err := c.args(t.Worker, t.fresh)
 	if err != nil {
 		t.complain("%v", err)
-		return result{Reason: err.Error()}
+		return worker.Result{Reason: err.Error()}
 	}
 	cmd := exec.Command(c.Program("claude"), args...)
 	if t.Light {
 		if cmd.Env, err = claudeEnv(); err != nil {
 			t.complain("%v", err)
-			return result{Reason: err.Error()}
+			return worker.Result{Reason: err.Error()}
 		}
 	}
 	reader := &claudeReader{emit: t.emit}
@@ -384,8 +385,8 @@ func claudeText(content json.RawMessage) string {
 
 // outcome is how the turn ended, from the exit status and the results: one, plus
 // another each time a background command's end woke it up again.
-func (c *claudeReader) outcome(exit string, schema bool) result {
-	var r result
+func (c *claudeReader) outcome(exit string, schema bool) worker.Result {
+	var r worker.Result
 	if len(c.results) == 0 {
 		r.Reason = "no result"
 		if exit != "" {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/umayr/hench/internal/config"
 	"github.com/umayr/hench/internal/disk"
+	"github.com/umayr/hench/internal/worker"
 )
 
 type startCmd struct {
@@ -32,18 +33,18 @@ func (s startCmd) Run(c *config.Config) error {
 	if err != nil {
 		return err
 	}
-	if err := prune(c); err != nil {
+	if err := worker.Prune(c); err != nil {
 		return err
 	}
-	if err := w.create(c, brief, s.Worktree); err != nil {
+	if err := w.Create(c, brief, s.Worktree); err != nil {
 		return err
 	}
 	return begin(w, c, s.NoPane)
 }
 
 // worker is the one the flags and settings describe, with nothing of it on disk yet.
-func (s startCmd) worker(c *config.Config) (*worker, error) {
-	w, err := New(s.Name)
+func (s startCmd) worker(c *config.Config) (*worker.Worker, error) {
+	w, err := worker.New(s.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -79,19 +80,19 @@ func (s startCmd) worker(c *config.Config) (*worker, error) {
 }
 
 // setLimit changes how long the worker's turns may take, if the flag was given.
-func setLimit(w *worker, limit string) error {
+func setLimit(w *worker.Worker, limit string) error {
 	if limit == "" {
 		return nil
 	}
-	if err := w.setLimit(limit); err != nil {
+	if err := w.SetLimit(limit); err != nil {
 		return usageError("--limit: " + err.Error())
 	}
 	return nil
 }
 
 // begin launches the worker's turn, opens its pane and says what was started.
-func begin(w *worker, c *config.Config, noPane bool) error {
-	if err := w.launch(); err != nil {
+func begin(w *worker.Worker, c *config.Config, noPane bool) error {
+	if err := w.Launch(); err != nil {
 		return err
 	}
 	pane := ""
@@ -101,7 +102,7 @@ func begin(w *worker, c *config.Config, noPane bool) error {
 			fmt.Fprintf(os.Stderr, "hench: could not open a pane, but %s is running: %v\n", w.Name, err)
 		}
 	}
-	return printJSON(map[string]any{"name": w.Name, "turn": w.Turn, "pane": pane, "dir": w.dir, "cwd": w.Cwd})
+	return printJSON(map[string]any{"name": w.Name, "turn": w.Turn, "pane": pane, "dir": w.Dir, "cwd": w.Cwd})
 }
 
 type resumeCmd struct {
@@ -113,11 +114,11 @@ type resumeCmd struct {
 }
 
 func (r resumeCmd) Run(c *config.Config) error {
-	w, err := Load(r.Name)
+	w, err := worker.Load(r.Name)
 	if err != nil {
 		return err
 	}
-	if err := w.idle(); err != nil {
+	if err := w.Idle(); err != nil {
 		return err
 	}
 	if r.Model != "" {
@@ -138,7 +139,7 @@ func (r resumeCmd) Run(c *config.Config) error {
 	if err != nil {
 		return err
 	}
-	if err := w.claim(message); err != nil {
+	if err := w.Claim(message); err != nil {
 		return err
 	}
 	return begin(w, c, r.NoPane)

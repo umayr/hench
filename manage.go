@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/umayr/hench/internal/config"
+	"github.com/umayr/hench/internal/worker"
 )
 
 type attachCmd struct {
@@ -11,7 +12,7 @@ type attachCmd struct {
 }
 
 func (a attachCmd) Run(c *config.Config) error {
-	w, err := Load(a.Name)
+	w, err := worker.Load(a.Name)
 	if err != nil {
 		return err
 	}
@@ -23,13 +24,13 @@ type stopCmd struct {
 }
 
 func (s stopCmd) Run() error {
-	w, err := Load(s.Name)
+	w, err := worker.Load(s.Name)
 	if err != nil {
 		return err
 	}
-	r, err := w.status(w.Turn)
-	if busy, failed := w.busy(); err == nil && failed == nil && busy {
-		r, err = w.interrupt()
+	r, err := w.Status(w.Turn)
+	if busy, failed := w.Busy(); err == nil && failed == nil && busy {
+		r, err = w.Interrupt()
 	}
 	if err != nil {
 		return err
@@ -45,13 +46,13 @@ type rmCmd struct {
 }
 
 func (c rmCmd) Run(settings *config.Config) error {
-	var all []*worker
+	var all []*worker.Worker
 	for _, name := range c.Names {
-		w, err := Load(name)
+		w, err := worker.Load(name)
 		if err != nil {
 			return err
 		}
-		if busy, err := w.busy(); err != nil {
+		if busy, err := w.Busy(); err != nil {
 			return err
 		} else if busy {
 			return fmt.Errorf("%s is still running; nothing was deleted", name)
@@ -59,12 +60,12 @@ func (c rmCmd) Run(settings *config.Config) error {
 		all = append(all, w)
 	}
 	if !c.KeepWorktree {
-		if err := checkUnsaved(all, c.Ignored); err != nil {
+		if err := worker.CheckUnsaved(all, c.Ignored); err != nil {
 			return err
 		}
 	}
 	for _, w := range all {
-		if err := w.delete(settings, c.KeepWorktree); err != nil {
+		if err := w.Delete(settings, c.KeepWorktree); err != nil {
 			return err
 		}
 		fmt.Printf("%s: deleted\n", w.Name)

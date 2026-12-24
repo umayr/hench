@@ -1,4 +1,4 @@
-package main
+package worker
 
 import (
 	"errors"
@@ -9,21 +9,21 @@ import (
 	"github.com/umayr/hench/internal/disk"
 )
 
-// idle fails when something of the worker still runs. Two processes on one session would
+// Idle fails when something of the worker still runs. Two processes on one session would
 // both write to it.
-func (w *worker) idle() error {
-	busy, err := w.busy()
+func (w *Worker) Idle() error {
+	busy, err := w.Busy()
 	if err == nil && busy {
 		err = fmt.Errorf("%s is still running", w.Name)
 	}
 	return err
 }
 
-// claim makes the worker's next turn, which starts with message.
-func (w *worker) claim(message []byte) error {
+// Claim makes the worker's next turn, which starts with message.
+func (w *Worker) Claim(message []byte) error {
 	w.Turn++
 	// Creating the brief claims the turn: of two resumes at once, one gets it.
-	name := w.files(w.Turn).brief
+	name := w.Files(w.Turn).Brief
 	file, err := os.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if errors.Is(err, fs.ErrExist) {
 		return fmt.Errorf("%s is being resumed by someone else (if not, delete %s)", w.Name, name)
@@ -37,23 +37,23 @@ func (w *worker) claim(message []byte) error {
 	return nil
 }
 
-// reply sends the worker a message after a turn, and returns it as it is from then on.
-func (w *worker) reply(turn int, message string) (*worker, error) {
-	next, err := Read(w.dir) // It may have changed since the view opened.
+// Reply sends the worker a message after a turn, and returns it as it is from then on.
+func (w *Worker) Reply(turn int, message string) (*Worker, error) {
+	next, err := Read(w.Dir) // It may have changed since the view opened.
 	if err != nil {
 		return nil, err
 	}
 	if next.Turn != turn {
 		return nil, fmt.Errorf("%s was sent a message since", w.Name)
 	}
-	if err := next.idle(); err != nil {
+	if err := next.Idle(); err != nil {
 		return nil, err
 	}
-	if err := next.claim([]byte(message + "\n")); err != nil {
+	if err := next.Claim([]byte(message + "\n")); err != nil {
 		return nil, err
 	}
-	return next, next.launch()
+	return next, next.Launch()
 }
 
-// answered says whether the worker was sent a message after this turn.
-func (w *worker) answered(turn int) bool { return disk.IsFile(w.files(turn + 1).brief) }
+// Answered says whether the worker was sent a message after this turn.
+func (w *Worker) Answered(turn int) bool { return disk.IsFile(w.Files(turn + 1).Brief) }

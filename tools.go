@@ -13,6 +13,8 @@ import (
 	"strings"
 
 	"github.com/umayr/hench/internal/config"
+	"github.com/umayr/hench/internal/transcript"
+	"github.com/umayr/hench/internal/worker"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -50,7 +52,7 @@ func inTerminal(command, dir string, input io.Reader, done func(out string, err 
 }
 
 // openGit shows a worker's folder in the user's git program.
-func openGit(t config.Tools, w *worker) tea.Cmd {
+func openGit(t config.Tools, w *worker.Worker) tea.Cmd {
 	say := func(text string) tea.Cmd { return func() tea.Msg { return noteMsg(text) } }
 	command := t.Git
 	if command == "auto" {
@@ -125,14 +127,14 @@ func parseHit(line string) (hit, bool) {
 }
 
 // inState is a worker's folder, from the state folder.
-func inState(w *worker) string {
-	rel, _ := filepath.Rel(Root(), w.dir)
+func inState(w *worker.Worker) string {
+	rel, _ := filepath.Rel(worker.Root(), w.Dir)
 	return rel
 }
 
 // eachLine gives every line of the transcript as the view would show it with all of it open,
 // but not wrapped.
-func eachLine(t *transcript, w *worker, each func(hit)) {
+func eachLine(t *transcript.Transcript, w *worker.Worker, each func(hit)) {
 	p := painter{cwd: w.Cwd, width: 1 << 20}
 	dir := inState(w)
 	add := func(at, in int, text string) {
@@ -140,9 +142,9 @@ func eachLine(t *transcript, w *worker, each func(hit)) {
 			each(hit{dir: dir, item: at, call: in, text: text})
 		}
 	}
-	addCall := func(at, in int, call *item) {
+	addCall := func(at, in int, call *transcript.Item) {
 		if about := p.about(call); !strings.HasPrefix(about, "$ ") { // The command itself comes next.
-			add(at, in, toolName(call.name)+" "+about)
+			add(at, in, toolName(call.Name)+" "+about)
 		}
 		for _, row := range p.detail(call, "") {
 			if text, found := strings.CutPrefix(ansi.Strip(row), "  │ "); found {
@@ -150,15 +152,15 @@ func eachLine(t *transcript, w *worker, each func(hit)) {
 			}
 		}
 	}
-	for n, i := range t.items {
-		if i.isCall {
+	for n, i := range t.Items {
+		if i.IsCall {
 			addCall(n, -1, i)
 			continue
 		}
-		for _, text := range markdown(i.text, p.width) {
+		for _, text := range markdown(i.Text, p.width) {
 			add(n, -1, text)
 		}
-		for m, call := range i.calls {
+		for m, call := range i.Calls {
 			addCall(n, m, call)
 		}
 	}
@@ -182,7 +184,7 @@ func pick(t config.Tools, input io.Reader) tea.Cmd {
 }
 
 // search looks through one transcript.
-func search(t config.Tools, w *worker, in *transcript) tea.Cmd {
+func search(t config.Tools, w *worker.Worker, in *transcript.Transcript) tea.Cmd {
 	// All of it is read here, since the transcript may grow meanwhile.
 	var all strings.Builder
 	eachLine(in, w, func(h hit) { all.WriteString(h.line("")) })
@@ -190,16 +192,16 @@ func search(t config.Tools, w *worker, in *transcript) tea.Cmd {
 }
 
 // searchAll looks through those of all the workers. They are read while the user types.
-func searchAll(t config.Tools, all []*worker) tea.Cmd {
+func searchAll(t config.Tools, all []*worker.Worker) tea.Cmd {
 	reader, writer := io.Pipe()
 	go func() {
 		out := bufio.NewWriter(writer)
 		var err error
 		for _, w := range all {
-			f := NewFollower(w, 1, w.Turn)
-			f.log.each(f.transcript.addLine)
-			_ = f.log.file.Close()
-			eachLine(&f.transcript, w, func(h hit) {
+			f := transcript.NewFollower(w, 1, w.Turn)
+			f.Log.Each(f.Transcript.AddLine)
+			f.Log.Close()
+			eachLine(&f.Transcript, w, func(h hit) {
 				if err == nil {
 					_, err = out.WriteString(h.line(w.Name))
 				}

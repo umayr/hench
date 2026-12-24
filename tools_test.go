@@ -14,6 +14,8 @@ import (
 	"github.com/umayr/hench/internal/acp"
 	"github.com/umayr/hench/internal/config"
 	"github.com/umayr/hench/internal/disk"
+	"github.com/umayr/hench/internal/transcript"
+	"github.com/umayr/hench/internal/worker"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -77,7 +79,7 @@ func TestGitProgramIsTheUsersOrTheFirstThatIsInstalled(t *testing.T) {
 	bin, cwd := onlyThese(t), t.TempDir()
 	cwd, _ = filepath.EvalSymlinks(cwd)
 	seen := filepath.Join(bin, "seen")
-	w := &worker{Name: "x", Cwd: cwd}
+	w := &worker.Worker{Name: "x", Cwd: cwd}
 	open := func(git string) (string, tea.Msg) {
 		_ = os.Remove(seen)
 		msg := perform(t, openGit(config.Tools{Git: git}, w))
@@ -121,11 +123,11 @@ func TestCopyUsesPbcopyButNotOverSSH(t *testing.T) {
 }
 
 func TestEveryLineOfATranscriptCanBeSearched(t *testing.T) {
-	turn := &transcript{}
-	turn.tell("Brief", "# Fix it\n\n- the `port`")
+	turn := &transcript.Transcript{}
+	turn.Tell("Brief", "# Fix it\n\n- the `port`")
 	claudeEvents(turn, text("Looking **here**."), bash("1", "ls\npwd"), answered("1", "one\ttwo\n\x1b[31mthree"),
 		use("2", "Edit", object{"file_path": "/w/app/a.go", "old_string": "old", "new_string": "new"}), text("Done."))
-	w := &worker{Name: "x", Cwd: "/w/app", dir: filepath.Join(Root(), "x")}
+	w := &worker.Worker{Name: "x", Cwd: "/w/app", Dir: filepath.Join(worker.Root(), "x")}
 	var lines []string
 	eachLine(turn, w, func(h hit) { lines = append(lines, h.line("")) })
 	same(t, lines,
@@ -163,14 +165,14 @@ func TestSearchOpensAndMarksTheLine(t *testing.T) {
 	}
 	s.show(hit{item: 5, call: -1, text: "out 5 b"})
 	same(t, marked(), "▌   │ out 5 b")
-	equal(t, turn.items[5].open && !turn.items[4].open, true)
+	equal(t, turn.Items[5].Open && !turn.Items[4].Open, true)
 	// One that's wrapped is found by how it starts.
 	s.show(hit{item: 7, call: -1, text: "long " + strings.TrimSpace(strings.Repeat("word ", 40))})
 	equal(t, len(marked()), 1)
 	matches(t, marked()[0], "│ long word")
 	s.show(hit{item: 40, call: 1, text: "second"})
 	same(t, marked(), "▌     │ second")
-	equal(t, turn.items[40].open && turn.items[40].calls[1].open && !turn.items[40].calls[0].open, true)
+	equal(t, turn.Items[40].Open && turn.Items[40].Calls[1].Open && !turn.Items[40].Calls[0].Open, true)
 	s.show(hit{item: 41, call: -1, text: "The end."})
 	same(t, marked(), "▌ The end.")
 	s.show(hit{item: 99, text: "x"}) // It has nothing like that.
@@ -179,7 +181,7 @@ func TestSearchOpensAndMarksTheLine(t *testing.T) {
 func TestSearchProgramPicksTheLine(t *testing.T) {
 	bin := onlyThese(t)
 	turn := turnOf(text("Hello."), bash("1", "ls"), answered("1", "needle"))
-	w := &worker{Name: "x", Cwd: "/", dir: filepath.Join(Root(), "x")}
+	w := &worker.Worker{Name: "x", Cwd: "/", Dir: filepath.Join(worker.Root(), "x")}
 	program(t, bin, "finder", `grep "$1"`)
 	search := func(command string) tea.Msg { return perform(t, search(config.Tools{Search: command}, w, turn)) }
 	equal(t, search("finder needle"), tea.Msg(pickedMsg{hit: hit{dir: "x", item: 0, call: 0, text: "needle"}}))
@@ -196,7 +198,7 @@ func TestDefaultSearchWorksWithFzf(t *testing.T) {
 	}
 	t.Setenv("FZF_DEFAULT_OPTS", "--multi --height 40% --preview 'cat {}'")
 	turn := turnOf(text("Hello."), bash("1", "ls"), answered("1", "a needle\nx:1"))
-	w := &worker{Name: "x", Cwd: "/", dir: filepath.Join(Root(), "x")}
+	w := &worker.Worker{Name: "x", Cwd: "/", Dir: filepath.Join(worker.Root(), "x")}
 	command := config.Default().Tools.Search
 	equal(t, perform(t, search(config.Tools{Search: command + " --filter needle"}, w, turn)), tea.Msg(pickedMsg{hit: hit{dir: "x", item: 0, call: 0, text: "a needle"}}))
 	// The ids aren't searched, and letters apart don't match.
@@ -219,11 +221,11 @@ func TestSearchOfAllWorkersOpensTheOneWithTheLine(t *testing.T) {
 }
 
 func TestBriefIsAtTheTopAndOpens(t *testing.T) {
-	turn := &transcript{}
-	turn.tell("Brief", "one\ntwo\nthree\nfour\nfive")
+	turn := &transcript.Transcript{}
+	turn.Tell("Brief", "one\ntwo\nthree\nfour\nfive")
 	claudeEvents(turn, text("Fine."))
-	turn.nextTurn(2, "again")
-	equal(t, turn.lastMessage(), "Fine.")
+	turn.NextTurn(2, "again")
+	equal(t, turn.LastMessage(), "Fine.")
 	s := screenOf(turn, 30)
 	same(t, s.lines()[2:13], "  ▶ Brief", "    one", "    two", "    three", "    … 2 more lines", "", "", "  Fine.", "", "", "    Turn 2")
 	s.click(4)
@@ -251,11 +253,11 @@ func TestReplyStartsTheNextTurn(t *testing.T) {
 	r := rigHere(t)
 	r.ok("part one.\n\nQUESTION: Which port?", "start", "parser")
 	r.run("", "wait", "parser")
-	w, err := Load("parser")
+	w, err := worker.Load("parser")
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := newModel(NewFollower(w, 1, 1), header(w, 1), config.Default())
+	m := newModel(transcript.NewFollower(w, 1, 1), header(w, 1), config.Default())
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 30})
 	m.Update(pollMsg{})
 	screen := func() string { return ansi.Strip(strings.Join(m.screen.draw(0), "\n")) }
@@ -283,7 +285,7 @@ func TestReplyStartsTheNextTurn(t *testing.T) {
 	press("enter")
 	equal(t, m.screen.replying, false)
 	matches(t, screen(), `(?s)turn 2.*Turn 2.*8080 it is.*running`)
-	until(t, "the answer", func() bool { m.Update(pollMsg{}); return m.follower.ended })
+	until(t, "the answer", func() bool { m.Update(pollMsg{}); return m.follower.Ended })
 	matches(t, screen(), `✓ finished`)
 	equal(t, r.ok("", "report", "parser"), "did 8080 it is\n")
 	equal(t, m.report(), "did 8080 it is")
@@ -305,7 +307,7 @@ func TestReplyStartsTheNextTurn(t *testing.T) {
 func TestListSaysWhatWorkersDo(t *testing.T) {
 	b := browserOf(t)
 	apps := b.entries[slices.IndexFunc(b.entries, func(e *entry) bool { return e.worker.Name == "apps" })].worker
-	log, _ := os.OpenFile(apps.files(1).log, os.O_APPEND|os.O_WRONLY, 0o600)
+	log, _ := os.OpenFile(apps.Files(1).Log, os.O_APPEND|os.O_WRONLY, 0o600)
 	defer log.Close()
 	emit := func(old time.Duration, events ...any) {
 		at := time.Now().Add(-old).UnixMilli()
@@ -327,7 +329,7 @@ func TestListSaysWhatWorkersDo(t *testing.T) {
 	b.press("c", "h", "e", "c", "k") // Its brief is still found.
 	matches(t, shownBy(b), `1 of 5`)
 	b.press("esc")
-	_ = disk.WriteJSON(apps.files(1).result, result{OK: true, State: "finished", Report: "All good."})
+	_ = disk.WriteJSON(apps.Files(1).Result, worker.Result{OK: true, State: "finished", Report: "All good."})
 	b.Update(refreshMsg{})
 	matches(t, shownBy(b), `All good\.`)
 	equal(t, len(b.watches), 0)
@@ -336,14 +338,14 @@ func TestListSaysWhatWorkersDo(t *testing.T) {
 func TestListCountsTokens(t *testing.T) {
 	b := browserOf(t)
 	matches(t, shownBy(b), `^  hench\n`)
-	w := &worker{Name: "costly", Agent: "claude", Turn: 2, Cwd: "/w", dir: filepath.Join(Root(), "costly")}
-	_ = os.MkdirAll(w.dir, 0o700)
-	_ = w.save()
+	w := &worker.Worker{Name: "costly", Agent: "claude", Turn: 2, Cwd: "/w", Dir: filepath.Join(worker.Root(), "costly")}
+	_ = os.MkdirAll(w.Dir, 0o700)
+	_ = w.Save()
 	for n, input := range []int64{4_000_000, 5_000_000} {
-		_ = disk.WriteJSON(w.files(n+1).result, result{OK: true, State: "finished", Usage: &acp.Usage{Input: input, Cached: input / 2, Output: 50_000}})
+		_ = disk.WriteJSON(w.Files(n+1).Result, worker.Result{OK: true, State: "finished", Usage: &acp.Usage{Input: input, Cached: input / 2, Output: 50_000}})
 	}
 	long := time.Now().Add(-48 * time.Hour)
-	_ = os.Chtimes(w.files(1).result, long, long)
+	_ = os.Chtimes(w.Files(1).Result, long, long)
 	b.Update(refreshMsg{})
 	b.columns = 130
 	matches(t, shownBy(b), `(?s)^  hench +Today: 5050k tokens, 50% cached\n.*Summary +Tokens +Took.*costly .* 9\.1M +`)
@@ -425,8 +427,8 @@ func TestListHasHelp(t *testing.T) {
 func TestViewOfATurnThatWasReadBeforeSaysHowItEnded(t *testing.T) {
 	b := browserOf(t)
 	w := b.entries[slices.IndexFunc(b.entries, func(e *entry) bool { return e.worker.Name == "docs" })].worker
-	m := newModel(NewFollower(w, 1, 1), "title", b.config)
-	_, _ = m.follower.poll() // As the list does to show what was searched for.
+	m := newModel(transcript.NewFollower(w, 1, 1), "title", b.config)
+	_, _ = m.follower.Poll() // As the list does to show what was searched for.
 	m.View()
 	m.Update(pollMsg{})
 	matches(t, ansi.Strip(m.View().Content), `✓ .*1m 30s`)

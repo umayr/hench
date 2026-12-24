@@ -33,12 +33,12 @@ func (t *turn) explain(c *config.Config) error {
 	if more == "" {
 		return nil
 	}
-	brief, err := os.ReadFile(t.files.brief)
+	brief, err := os.ReadFile(t.files.Brief)
 	if err != nil {
 		return err
 	}
-	t.files.brief += ".sent"
-	return os.WriteFile(t.files.brief, []byte(strings.TrimSpace(string(brief))+more+"\n"), 0o600)
+	t.files.Brief += ".sent"
+	return os.WriteFile(t.files.Brief, []byte(strings.TrimSpace(string(brief))+more+"\n"), 0o600)
 }
 
 // Agents may set the word in bold.
