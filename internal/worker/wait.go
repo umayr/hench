@@ -5,15 +5,6 @@ import "time"
 // How often files are looked at while waiting. Each look is a few system calls.
 const PollEvery = 250 * time.Millisecond
 
-// settle waits for the current turn to end, up to limit unless that's negative.
-func (w *Worker) settle(limit time.Duration) (Result, error) {
-	results, err := Settle([]*Worker{w}, limit, false)
-	if err != nil {
-		return Result{}, err
-	}
-	return results[0], nil
-}
-
 // Settle waits until all the workers' turns have ended, or any of them, up to limit
 // unless that's negative.
 func Settle(all []*Worker, limit time.Duration, anyWillDo bool) ([]Result, error) {

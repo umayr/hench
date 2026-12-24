@@ -1,4 +1,4 @@
-package main
+package tui
 
 import (
 	"cmp"
@@ -867,9 +867,9 @@ func (b *browser) View() tea.View {
 	return *b.drawn
 }
 
-// browse shows the list of workers, and the transcript of each that is chosen, until it's closed.
-func browse(c *config.Config) error {
-	if !onTerminal() {
+// Browse shows the list of workers, and the transcript of each that is chosen, until it's closed.
+func Browse(c *config.Config) error {
+	if !OnTerminal() {
 		return errors.New("browse needs a terminal; hench list prints the workers")
 	}
 	if err := worker.PruneHistory(c); err != nil {

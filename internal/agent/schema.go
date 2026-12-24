@@ -1,4 +1,4 @@
-package main
+package agent
 
 import (
 	"encoding/json"
@@ -52,8 +52,8 @@ func matchSchema(r *worker.Result, schema json.RawMessage) {
 	r.Data = json.RawMessage(text)
 }
 
-// checkSchema fails for what isn't a JSON Schema.
-func checkSchema(schema json.RawMessage) error {
+// CheckSchema fails for what isn't a JSON Schema.
+func CheckSchema(schema json.RawMessage) error {
 	_, err := compileSchema(schema)
 	return err
 }

@@ -133,10 +133,10 @@ func Load() (*Config, error) {
 		}
 		return c, fmt.Errorf("%s: %w", File(), err)
 	}
-	return c, c.Check()
+	return c, c.check()
 }
 
-func (c *Config) Check() error {
+func (c *Config) check() error {
 	if _, err := ParseDuration(c.KeepLogs); c.KeepLogs != "" && err != nil {
 		return fmt.Errorf("%s: keep_logs: %w", File(), err)
 	}

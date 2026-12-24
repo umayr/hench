@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"fmt"
@@ -8,11 +8,12 @@ import (
 	"time"
 
 	"github.com/umayr/hench/internal/config"
+	"github.com/umayr/hench/internal/tui"
 	"github.com/umayr/hench/internal/worker"
 )
 
-// described is a worker's turn as --json prints it.
-type described struct {
+// description is a worker's turn as --json prints it.
+type description struct {
 	Name string `json:"name"`
 	Turn int    `json:"turn"`
 	worker.Result
@@ -22,18 +23,18 @@ type described struct {
 	Log   string `json:"log"`
 }
 
-func describe(w *worker.Worker, r worker.Result) described {
-	return described{Name: w.Name, Turn: w.Turn, Result: r, Agent: w.Agent, Model: w.Model, Cwd: w.Cwd, Log: w.Files(w.Turn).Log}
+func describe(w *worker.Worker, r worker.Result) description {
+	return description{Name: w.Name, Turn: w.Turn, Result: r, Agent: w.Agent, Model: w.Model, Cwd: w.Cwd, Log: w.Files(w.Turn).Log}
 }
 
 func status(r worker.Result) error {
 	switch {
 	case r.State == worker.Running:
-		return exitError(exitRunning)
+		return exitError(ExitRunning)
 	case r.State == worker.Asking:
-		return exitError(exitAsking)
+		return exitError(ExitAsking)
 	case !r.OK:
-		return exitError(exitFailed)
+		return exitError(ExitFailed)
 	}
 	return nil
 }
@@ -65,7 +66,7 @@ func (c waitCmd) Run() error {
 	if err != nil {
 		return err
 	}
-	var list []described
+	var list []description
 	var worst error
 	for i, r := range results {
 		// Those still running aren't news when any will do.
@@ -74,7 +75,7 @@ func (c waitCmd) Run() error {
 		}
 		list = append(list, describe(all[i], r))
 		// Still running outweighs failed, which outweighs a question.
-		if err := status(r); err != nil && worst != exitError(exitRunning) && (worst == nil || err != exitError(exitAsking)) {
+		if err := status(r); err != nil && worst != exitError(ExitRunning) && (worst == nil || err != exitError(ExitAsking)) {
 			worst = err
 		}
 	}
@@ -128,7 +129,7 @@ func (c statusCmd) Run() error {
 		}
 	}
 	for _, w := range chosen {
-		p, err := progressOf(w)
+		p, err := tui.ProgressOf(w)
 		if err != nil {
 			return err
 		}
@@ -190,7 +191,7 @@ func (l listCmd) Run() error {
 	if err != nil {
 		return err
 	}
-	list := []described{}
+	list := []description{}
 	for _, w := range all {
 		r, err := w.Status(w.Turn)
 		if err != nil {

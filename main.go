@@ -11,6 +11,8 @@
 package main
 
 import (
+	"github.com/umayr/hench/internal/cli"
+
 	_ "embed"
 	"os"
 	"runtime/debug"
@@ -24,7 +26,7 @@ var version string
 var skill string
 
 func main() {
-	os.Exit(Run(os.Args[1:], build{version: versionOf(version), skill: skill}))
+	os.Exit(cli.Run(os.Args[1:], cli.Build{Version: versionOf(version), Skill: skill}))
 }
 
 // versionOf is the version that was set, or the one Go knows when go install fetched it.

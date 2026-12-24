@@ -1,4 +1,4 @@
-package main
+package tui
 
 import (
 	"errors"
@@ -25,7 +25,7 @@ func Show(w *worker.Worker, first, turn int, c *config.Config) error {
 	title := header(w, turn)
 	l := looksOf(c.View)
 	columns := 80
-	if onTerminal() {
+	if OnTerminal() {
 		m := newModel(f, title, c)
 		if c.Pane.CloseAfter != "" {
 			var err error
@@ -380,4 +380,4 @@ func (m *model) View() tea.View {
 	return v
 }
 
-func onTerminal() bool { return term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd()) }
+func OnTerminal() bool { return term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd()) }

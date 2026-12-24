@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"encoding/json"
@@ -11,7 +11,9 @@ import (
 	"github.com/alecthomas/kong"
 	"github.com/charmbracelet/x/term"
 	"github.com/pelletier/go-toml/v2"
+	"github.com/umayr/hench/internal/agent"
 	"github.com/umayr/hench/internal/config"
+	"github.com/umayr/hench/internal/tui"
 	"github.com/umayr/hench/internal/worker"
 )
 
@@ -25,10 +27,10 @@ type exitError int
 func (e exitError) Error() string { return fmt.Sprintf("exit %d", int(e)) }
 
 const (
-	exitFailed  = 1
-	exitUsage   = 2
-	exitAsking  = 3
-	exitRunning = 124 // As timeout(1) does.
+	ExitFailed  = 1
+	ExitUsage   = 2
+	ExitAsking  = 3
+	ExitRunning = 124 // As timeout(1) does.
 )
 
 type cli struct {
@@ -52,24 +54,24 @@ type cli struct {
 	Version kong.VersionFlag `help:"Print the version."`
 }
 
-// build is what the program itself knows about this build.
-type build struct{ version, skill string }
+// Build is what the program itself knows about this build.
+type Build struct{ Version, Skill string }
 
 // Run runs hench with its arguments and gives its exit status.
-func Run(args []string, b build) int {
+func Run(args []string, b Build) int {
 	parser := kong.Must(&cli{}, kong.Name("hench"),
 		kong.Description("Run headless coding agents in the background, with a pane to watch each."),
-		kong.Vars{"version": b.version}, kong.ConfigureHelp(kong.HelpOptions{Compact: true}))
+		kong.Vars{"version": b.Version}, kong.ConfigureHelp(kong.HelpOptions{Compact: true}))
 	if len(args) == 0 {
 		args = []string{"--help"}
-		if onTerminal() {
+		if tui.OnTerminal() {
 			args = []string{"browse"}
 		}
 	}
 	ctx, err := parser.Parse(args)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "hench: %v\nSee hench --help.\n", err)
-		return exitUsage
+		return ExitUsage
 	}
 	c := config.Default()
 	switch command, _, _ := strings.Cut(ctx.Command(), " "); command {
@@ -77,7 +79,7 @@ func Run(args []string, b build) int {
 		// Only what needs the settings stops when they're wrong.
 		if c, err = config.Load(); err != nil {
 			fmt.Fprintf(os.Stderr, "hench: %v\n", err)
-			return exitFailed
+			return ExitFailed
 		}
 	}
 	err = ctx.Run(c, b)
@@ -90,10 +92,10 @@ func Run(args []string, b build) int {
 		return int(exit)
 	case errors.As(err, &usage), errors.Is(err, worker.ErrInvalidName):
 		fmt.Fprintf(os.Stderr, "hench: %v\n", err)
-		return exitUsage
+		return ExitUsage
 	}
 	fmt.Fprintf(os.Stderr, "hench: %v\n", err)
-	return exitFailed
+	return ExitFailed
 }
 
 func readInput() ([]byte, error) {
@@ -129,8 +131,8 @@ func (configCmd) Run(c *config.Config) error {
 
 type skillCmd struct{}
 
-func (skillCmd) Run(b build) error {
-	fmt.Print(b.skill)
+func (skillCmd) Run(b Build) error {
+	fmt.Print(b.Skill)
 	return nil
 }
 
@@ -139,7 +141,7 @@ type runCmd struct {
 	Turn int    `arg:""`
 }
 
-func (r runCmd) Run(b build) error { return Supervise(r.Dir, r.Turn, b.version) }
+func (r runCmd) Run(b Build) error { return agent.Supervise(r.Dir, r.Turn, b.Version) }
 
 type viewCmd runCmd
 
@@ -148,5 +150,5 @@ func (v viewCmd) Run(c *config.Config) error {
 	if err != nil {
 		return err
 	}
-	return Show(w, v.Turn, v.Turn, c)
+	return tui.Show(w, v.Turn, v.Turn, c)
 }

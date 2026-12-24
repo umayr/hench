@@ -1,4 +1,4 @@
-package main
+package tui
 
 import (
 	"fmt"
@@ -10,8 +10,8 @@ import (
 	"github.com/umayr/hench/internal/worker"
 )
 
-// progress sums up a turn from its log, short enough for a lead to ask for often.
-type progress struct {
+// Progress sums up a turn from its log, short enough for a lead to ask for often.
+type Progress struct {
 	Name    string       `json:"name"`
 	Turn    int          `json:"turn"`
 	State   worker.State `json:"state"`
@@ -27,13 +27,13 @@ type progress struct {
 	Usage   *acp.Usage   `json:"usage,omitempty"`
 }
 
-func progressOf(w *worker.Worker) (progress, error) {
+func ProgressOf(w *worker.Worker) (Progress, error) {
 	// Asked first, so that the log is complete when the turn has ended.
 	r, err := w.Status(w.Turn)
 	if err != nil {
-		return progress{}, err
+		return Progress{}, err
 	}
-	p := progress{Name: w.Name, Turn: w.Turn, State: r.State, Reason: r.Reason, TookMS: r.DurationMS, Usage: r.Usage, Asks: r.Question}
+	p := Progress{Name: w.Name, Turn: w.Turn, State: r.State, Reason: r.Reason, TookMS: r.DurationMS, Usage: r.Usage, Asks: r.Question}
 	seen := transcript.NewWatch(w)
 	seen.Read()
 	t, first, last := &seen.Transcript, seen.First, seen.Last
@@ -59,7 +59,7 @@ func progressOf(w *worker.Worker) (progress, error) {
 	return p, nil
 }
 
-func (p progress) String() string {
+func (p Progress) String() string {
 	ms := func(n int64) string { return shortTime(time.Duration(n) * time.Millisecond) }
 	head := fmt.Sprintf("%s: %s", p.Name, p.Reason)
 	if p.State == worker.Running {

@@ -1,9 +1,10 @@
-package main
+package cli
 
 import (
 	"fmt"
 
 	"github.com/umayr/hench/internal/config"
+	"github.com/umayr/hench/internal/tui"
 	"github.com/umayr/hench/internal/worker"
 )
 
@@ -16,7 +17,7 @@ func (a attachCmd) Run(c *config.Config) error {
 	if err != nil {
 		return err
 	}
-	return Show(w, 1, w.Turn, c)
+	return tui.Show(w, 1, w.Turn, c)
 }
 
 type stopCmd struct {
@@ -75,4 +76,4 @@ func (c rmCmd) Run(settings *config.Config) error {
 
 type browseCmd struct{}
 
-func (browseCmd) Run(c *config.Config) error { return browse(c) }
+func (browseCmd) Run(c *config.Config) error { return tui.Browse(c) }

@@ -1,4 +1,4 @@
-package main
+package agent
 
 import (
 	"encoding/json"
@@ -122,9 +122,9 @@ func (p piAgent) run(t *turn) worker.Result {
 	t.noise = piNoise
 	// Workers don't delegate, and don't report as the lead's pane.
 	cmd.Env = append(os.Environ(), "PI_SUBAGENT_CHILD=1")
-	reader := &piReader{emit: t.emit}
+	reader := &PiReader{Emit: t.emit}
 	// On SIGINT, Pi exits but leaves the command it was running behind.
-	r := reader.outcome(t.stream(cmd, syscall.SIGTERM, reader.read))
+	r := reader.outcome(t.stream(cmd, syscall.SIGTERM, reader.Read))
 	matchSchema(&r, t.Schema)
 	return r
 }
@@ -132,9 +132,9 @@ func (p piAgent) run(t *turn) worker.Result {
 // What Pi prints each time it starts a session by id.
 var piNoise = regexp.MustCompile(`^Warning: No (project session found with id|models match pattern) `)
 
-// piReader turns Pi's JSON events into ACP updates.
-type piReader struct {
-	emit     func(acp.Update)
+// PiReader turns Pi's JSON events into ACP updates.
+type PiReader struct {
+	Emit     func(acp.Update)
 	last     piMessage
 	usage    acp.Usage
 	settled  bool
@@ -177,7 +177,7 @@ type piEvent struct {
 	} `json:"result"`
 }
 
-func (p *piReader) read(line []byte) {
+func (p *PiReader) Read(line []byte) {
 	var event piEvent
 	if json.Unmarshal(line, &event) != nil {
 		return
@@ -196,26 +196,26 @@ func (p *piReader) read(line []byte) {
 		p.toolResult(event)
 	case "agent_settled":
 		p.settled, p.aborted = true, event.Aborted
-		p.emit(acp.StateUpdate("idle", "end_turn", nil))
+		p.Emit(acp.StateUpdate("idle", "end_turn", nil))
 	}
 }
 
-func (p *piReader) message(message piMessage) {
+func (p *PiReader) message(message piMessage) {
 	for _, part := range message.Content {
 		p.messages++
 		id := "message-" + strconv.Itoa(p.messages)
 		switch part.Type {
 		case "text":
-			p.emit(acp.MessageChunk(id, part.Text))
+			p.Emit(acp.MessageChunk(id, part.Text))
 		case "thinking":
 			if part.Thinking != "" {
 				u := acp.MessageChunk(id, part.Thinking)
 				u.Kind = "agent_thought_chunk"
-				p.emit(u)
+				p.Emit(u)
 			}
 		case "toolCall":
 			input := piInput(part.Arguments)
-			p.emit(acp.Update{
+			p.Emit(acp.Update{
 				Kind: "tool_call_update", ToolCallID: part.ID, Name: piName(part.Name), Title: acp.ToolTitle(part.Name, input),
 				ToolKind: acp.ToolKind(part.Name), Status: "in_progress", RawInput: acp.Raw(input),
 			})
@@ -253,7 +253,7 @@ func piName(name string) string {
 	return strings.ToUpper(name[:1]) + name[1:]
 }
 
-func (p *piReader) toolResult(event piEvent) {
+func (p *PiReader) toolResult(event piEvent) {
 	var lines []string
 	for _, part := range event.Result.Content {
 		if part.Type == "text" {
@@ -276,12 +276,12 @@ func (p *piReader) toolResult(event piEvent) {
 	if event.IsError {
 		u.Status = "failed"
 	}
-	p.emit(u)
+	p.Emit(u)
 }
 
 // outcome is how the turn ended. Pi exits with 0 whatever happened, so its last
 // message says how it went.
-func (p *piReader) outcome(exit string) worker.Result {
+func (p *PiReader) outcome(exit string) worker.Result {
 	r := worker.Result{Usage: &p.usage}
 	var text []string
 	for _, part := range p.last.Content {

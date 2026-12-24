@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"cmp"
@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/umayr/hench/internal/agent"
 	"github.com/umayr/hench/internal/config"
 	"github.com/umayr/hench/internal/disk"
 	"github.com/umayr/hench/internal/worker"
@@ -62,7 +63,7 @@ func (s startCmd) worker(c *config.Config) (*worker.Worker, error) {
 	if s.Light != nil {
 		w.Light = *s.Light
 	}
-	if err := Prepare(c, w); err != nil {
+	if err := agent.Prepare(c, w); err != nil {
 		return nil, err
 	}
 	if err := setLimit(w, s.Limit); err != nil {
@@ -72,7 +73,7 @@ func (s startCmd) worker(c *config.Config) (*worker.Worker, error) {
 		if err := disk.ReadJSON(s.Schema, &w.Schema); err != nil {
 			return nil, err
 		}
-		if err := checkSchema(w.Schema); err != nil {
+		if err := agent.CheckSchema(w.Schema); err != nil {
 			return nil, err
 		}
 	}
@@ -128,7 +129,7 @@ func (r resumeCmd) Run(c *config.Config) error {
 		w.Effort = r.Effort
 	}
 	if r.Model != "" || r.Effort != "" {
-		if err := Prepare(c, w); err != nil {
+		if err := agent.Prepare(c, w); err != nil {
 			return err
 		}
 	}

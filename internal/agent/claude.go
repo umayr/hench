@@ -1,4 +1,4 @@
-package main
+package agent
 
 import (
 	"encoding/json"
@@ -45,7 +45,7 @@ func (c claudeAgent) args(w *worker.Worker, fresh bool) ([]string, error) {
 	case c.Tools != nil:
 		args = append(args, "--tools", strings.Join(c.Tools, ","))
 	case w.Light:
-		args = append(args, "--tools", claudeTools)
+		args = append(args, "--tools", ClaudeTools)
 	default:
 		args = append(args, "--disallowedTools", claudeUseless)
 	}
@@ -68,7 +68,7 @@ func (c claudeAgent) args(w *worker.Worker, fresh bool) ([]string, error) {
 
 // Every tool is described in each request, so a worker gets only those of use to it.
 const (
-	claudeTools = "Bash,Read,Edit,Write,WebSearch,TaskStop"
+	ClaudeTools = "Bash,Read,Edit,Write,WebSearch,TaskStop"
 	// What needs a person or a longer life than a worker's, or delegates. A full
 	// worker keeps the rest, since its skills and MCP servers may rely on them.
 	claudeUseless = "Task,AskUserQuestion,CronCreate,CronDelete,CronList,EnterPlanMode,ExitPlanMode," +
@@ -179,13 +179,13 @@ func (c claudeAgent) run(t *turn) worker.Result {
 			return worker.Result{Reason: err.Error()}
 		}
 	}
-	reader := &claudeReader{emit: t.emit}
-	return reader.outcome(t.stream(cmd, syscall.SIGINT, reader.read), t.Schema != nil)
+	reader := &ClaudeReader{Emit: t.emit}
+	return reader.outcome(t.stream(cmd, syscall.SIGINT, reader.Read), t.Schema != nil)
 }
 
-// claudeReader turns Claude's stream-json into ACP updates.
-type claudeReader struct {
-	emit    func(acp.Update)
+// ClaudeReader turns Claude's stream-json into ACP updates.
+type ClaudeReader struct {
+	Emit    func(acp.Update)
 	results []claudeResult
 	// The background commands still running, by the id Claude gives them.
 	background []acp.Background
@@ -236,7 +236,7 @@ type claudePart struct {
 	ToolName  string          `json:"tool_name"`
 }
 
-func (c *claudeReader) read(line []byte) {
+func (c *ClaudeReader) Read(line []byte) {
 	var event claudeEvent
 	if json.Unmarshal(line, &event) != nil {
 		return
@@ -271,29 +271,29 @@ func (c *claudeReader) read(line []byte) {
 	}
 }
 
-func (c *claudeReader) state(stopReason string) {
+func (c *ClaudeReader) state(stopReason string) {
 	state := "running"
 	if c.idle {
 		state = "idle"
 	}
-	c.emit(acp.StateUpdate(state, stopReason, c.background))
+	c.Emit(acp.StateUpdate(state, stopReason, c.background))
 }
 
-func (c *claudeReader) assistant(parts []claudePart) {
+func (c *ClaudeReader) assistant(parts []claudePart) {
 	for _, part := range parts {
 		c.messages++
 		id := "message-" + strconv.Itoa(c.messages)
 		switch {
 		case part.Type == "text":
-			c.emit(acp.MessageChunk(id, part.Text))
+			c.Emit(acp.MessageChunk(id, part.Text))
 		case part.Type == "thinking" && part.Thinking != "":
 			u := acp.MessageChunk(id, part.Thinking)
 			u.Kind = "agent_thought_chunk"
-			c.emit(u)
+			c.Emit(u)
 		case part.Type == "tool_use":
 			var input map[string]any
 			_ = json.Unmarshal(part.Input, &input)
-			c.emit(acp.Update{
+			c.Emit(acp.Update{
 				Kind: "tool_call_update", ToolCallID: part.ID, Name: part.Name, Title: acp.ToolTitle(part.Name, input),
 				ToolKind: acp.ToolKind(part.Name), Status: "in_progress", RawInput: part.Input,
 			})
@@ -301,7 +301,7 @@ func (c *claudeReader) assistant(parts []claudePart) {
 	}
 }
 
-func (c *claudeReader) toolResults(parts []claudePart, extra json.RawMessage) {
+func (c *ClaudeReader) toolResults(parts []claudePart, extra json.RawMessage) {
 	for _, part := range parts {
 		if part.Type != "tool_result" {
 			continue
@@ -322,10 +322,10 @@ func (c *claudeReader) toolResults(parts []claudePart, extra json.RawMessage) {
 				{Type: "terminal", TerminalID: id},
 			})
 			c.background = append(c.background, acp.Background{Type: "terminal", TerminalID: id})
-			c.emit(acp.Update{Kind: "terminal_update", TerminalID: id})
+			c.Emit(acp.Update{Kind: "terminal_update", TerminalID: id})
 			c.state("")
 		}
-		c.emit(u)
+		c.Emit(u)
 	}
 }
 
@@ -334,7 +334,7 @@ var (
 	exitCode  = regexp.MustCompile(`exit code (\d+)`)
 )
 
-func (c *claudeReader) taskEnded(event claudeEvent) {
+func (c *ClaudeReader) taskEnded(event claudeEvent) {
 	left := []acp.Background{}
 	for _, work := range c.background {
 		if work.TerminalID != event.TaskID {
@@ -355,7 +355,7 @@ func (c *claudeReader) taskEnded(event claudeEvent) {
 	} else if event.Status != "completed" {
 		exit.Signal = "SIGTERM"
 	}
-	c.emit(acp.Update{Kind: "terminal_update", TerminalID: event.TaskID, ExitStatus: exit})
+	c.Emit(acp.Update{Kind: "terminal_update", TerminalID: event.TaskID, ExitStatus: exit})
 	c.state("")
 }
 
@@ -385,7 +385,7 @@ func claudeText(content json.RawMessage) string {
 
 // outcome is how the turn ended, from the exit status and the results: one, plus
 // another each time a background command's end woke it up again.
-func (c *claudeReader) outcome(exit string, schema bool) worker.Result {
+func (c *ClaudeReader) outcome(exit string, schema bool) worker.Result {
 	var r worker.Result
 	if len(c.results) == 0 {
 		r.Reason = "no result"

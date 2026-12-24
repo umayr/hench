@@ -1,4 +1,4 @@
-package main
+package agent
 
 import (
 	"encoding/json"
@@ -25,7 +25,7 @@ type acpAgent struct{ config.Agent }
 
 // How long a session must stay idle, with no background work, to be over. The agent
 // is briefly idle between a background command's end and being woken up by it.
-var acpSettle = 3 * time.Second
+const acpSettle = 3 * time.Second
 
 // How long a turn may go on only because something is left in the background, such as
 // a server the agent forgot. The settings can say otherwise.
