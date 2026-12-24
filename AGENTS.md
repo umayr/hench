@@ -41,7 +41,7 @@ A test is beside what it tests. Those at the top run hench from end to end, with
 make check   # Formatting, go vet, staticcheck and the tests. `make` lists the rest.
 ```
 
-CI runs the same on every pull request. A pushed tag such as `v1.2.3` becomes a GitHub release, with programs to download; the Homebrew formula is updated by hand.
+CI runs the same on every pull request. Run it on a Mac before tagging, since a release doesn't wait for the tests on macOS. A pushed tag such as `v1.2.3` becomes a GitHub release, with programs to download; the Homebrew formula is updated by hand.
 
 The tests run hench itself against fake agents, in a home of their own, and cost no tokens. `TestRealAgents` runs real ones, and only when `HENCH_REAL` is set: ask first.
 
