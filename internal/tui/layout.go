@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
+
 	"github.com/umayr/hench/internal/config"
 	"github.com/umayr/hench/internal/transcript"
 	"github.com/umayr/hench/internal/worker"

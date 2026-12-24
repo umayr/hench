@@ -11,6 +11,7 @@ import (
 	"github.com/alecthomas/kong"
 	"github.com/charmbracelet/x/term"
 	"github.com/pelletier/go-toml/v2"
+
 	"github.com/umayr/hench/internal/agent"
 	"github.com/umayr/hench/internal/config"
 	"github.com/umayr/hench/internal/tui"
@@ -58,10 +59,11 @@ type cli struct {
 type Build struct{ Version, Skill string }
 
 // Run runs hench with its arguments and gives its exit status.
-func Run(args []string, b Build) int {
+func Run(args []string, b Build, stdout, stderr io.Writer) int {
+	p := printer{stdout, stderr}
 	parser := kong.Must(&cli{}, kong.Name("hench"),
 		kong.Description("Run headless coding agents in the background, with a pane to watch each."),
-		kong.Vars{"version": b.Version}, kong.ConfigureHelp(kong.HelpOptions{Compact: true}))
+		kong.Vars{"version": b.Version}, kong.Writers(stdout, stderr), kong.ConfigureHelp(kong.HelpOptions{Compact: true}))
 	if len(args) == 0 {
 		args = []string{"--help"}
 		if tui.OnTerminal() {
@@ -70,7 +72,7 @@ func Run(args []string, b Build) int {
 	}
 	ctx, err := parser.Parse(args)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "hench: %v\nSee hench --help.\n", err)
+		p.complain("%v\nSee hench --help.", err)
 		return ExitUsage
 	}
 	c := config.Default()
@@ -78,11 +80,11 @@ func Run(args []string, b Build) int {
 	case "start", "resume", "attach", "browse", "rm", "config", "heavy", "_view":
 		// Only what needs the settings stops when they're wrong.
 		if c, err = config.Load(); err != nil {
-			fmt.Fprintf(os.Stderr, "hench: %v\n", err)
+			p.complain("%v", err)
 			return ExitFailed
 		}
 	}
-	err = ctx.Run(c, b)
+	err = ctx.Run(c, b, p)
 	var exit exitError
 	var usage usageError
 	switch {
@@ -91,10 +93,10 @@ func Run(args []string, b Build) int {
 	case errors.As(err, &exit):
 		return int(exit)
 	case errors.As(err, &usage), errors.Is(err, worker.ErrInvalidName):
-		fmt.Fprintf(os.Stderr, "hench: %v\n", err)
+		p.complain("%v", err)
 		return ExitUsage
 	}
-	fmt.Fprintf(os.Stderr, "hench: %v\n", err)
+	p.complain("%v", err)
 	return ExitFailed
 }
 
@@ -110,29 +112,38 @@ func readInput() ([]byte, error) {
 	return text, err
 }
 
-func printJSON(value any) error {
+// printer is where a command's output goes, and what hench has to say about it.
+type printer struct{ out, err io.Writer }
+
+func (p printer) printf(format string, args ...any) { fmt.Fprintf(p.out, format, args...) }
+
+func (p printer) complain(format string, args ...any) {
+	fmt.Fprintf(p.err, "hench: "+format+"\n", args...)
+}
+
+func (p printer) json(value any) error {
 	data, err := json.Marshal(value)
 	if err == nil {
-		fmt.Println(string(data))
+		p.printf("%s\n", data)
 	}
 	return err
 }
 
 type configCmd struct{}
 
-func (configCmd) Run(c *config.Config) error {
+func (configCmd) Run(c *config.Config, p printer) error {
 	data, err := toml.Marshal(c)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("# %s\n\n%s", config.File(), data)
+	p.printf("# %s\n\n%s", config.File(), data)
 	return nil
 }
 
 type skillCmd struct{}
 
-func (skillCmd) Run(b Build) error {
-	fmt.Print(b.Skill)
+func (skillCmd) Run(b Build, p printer) error {
+	p.printf("%s", b.Skill)
 	return nil
 }
 
@@ -145,10 +156,10 @@ func (r runCmd) Run(b Build) error { return agent.Supervise(r.Dir, r.Turn, b.Ver
 
 type viewCmd runCmd
 
-func (v viewCmd) Run(c *config.Config) error {
+func (v viewCmd) Run(c *config.Config, p printer) error {
 	w, err := worker.Read(v.Dir)
 	if err != nil {
 		return err
 	}
-	return tui.Show(w, v.Turn, v.Turn, c)
+	return tui.Show(p.out, w, v.Turn, v.Turn, c)
 }

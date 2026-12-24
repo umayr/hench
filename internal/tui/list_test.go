@@ -7,15 +7,15 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/umayr/hench/internal/config"
 	"github.com/umayr/hench/internal/disk"
 	"github.com/umayr/hench/internal/proc"
 	"github.com/umayr/hench/internal/rig"
 	"github.com/umayr/hench/internal/transcript"
 	"github.com/umayr/hench/internal/worker"
-
-	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 )
 
 // browserOf is a browser on a state folder of its own.

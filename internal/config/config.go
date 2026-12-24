@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/pelletier/go-toml/v2"
+
 	"github.com/umayr/hench/internal/disk"
 )
 
@@ -32,6 +33,7 @@ type Config struct {
 	Agents    map[string]Agent `toml:"agents"`
 }
 
+// Pane is how views of workers are opened and closed.
 type Pane struct {
 	Open  string `toml:"open" comment:"\"auto\" uses the command below for the terminal it's started in. Or give one\nshell command for everywhere, or \"\" for no pane."`
 	Rex   string `toml:"rex" comment:"Shell commands that open a pane: {view} is what to run in it, {name} the worker and {cwd} its folder."`
@@ -41,6 +43,7 @@ type Pane struct {
 	CloseAfter string `toml:"close_after" comment:"Close a view this long after its turn finished or was followed by another, and nobody touched it.\nOne that failed or waits for an answer stays. Empty closes none."`
 }
 
+// View is how transcripts and the list look.
 type View struct {
 	SpinnerMS int    `toml:"spinner_ms"`
 	Running   string `toml:"running" comment:"Colours, as \"#rrggbb\". The background of a row follows its colour."`
@@ -52,11 +55,13 @@ type View struct {
 	Text       string `toml:"text" comment:"The text on any of those backgrounds."`
 }
 
+// Tools are the programs that views hand the terminal to.
 type Tools struct {
 	Git    string `toml:"git" comment:"What shows a worker's changes, run in its folder: \"lazygit\", \"tig\" or any shell command. \"auto\" is the\nfirst of those two that's installed."`
 	Search string `toml:"search" comment:"What picks a line when you search transcripts. It gets lines of an id, a tab and the text, and prints the\none that was chosen."`
 }
 
+// Agent is one kind of agent's settings.
 type Agent struct {
 	Command    string         `toml:"command,omitempty" comment:"The program, when it isn't the agent's usual one."`
 	Model      string         `toml:"model,omitempty"`
@@ -88,6 +93,7 @@ const DefaultBackground = "#21222c"
 
 var colourCode = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
+// Default is the settings without a file.
 func Default() *Config {
 	return &Config{
 		Agent: "claude", Worktrees: ".worktree", Heavy: 2,
@@ -110,10 +116,12 @@ func Default() *Config {
 	}
 }
 
+// File is where the settings are.
 func File() string {
 	return filepath.Join(disk.XDG("XDG_CONFIG_HOME", ".config"), "hench/config.toml")
 }
 
+// Load reads the settings, and fails when any of them can't be right.
 func Load() (*Config, error) {
 	c := Default()
 	data, err := os.ReadFile(File())
@@ -187,6 +195,7 @@ func (c *Config) App(agent string) string {
 	return agent
 }
 
+// Program is what runs the agent: its usual one unless set.
 func (a Agent) Program(usual string) string {
 	if a.Command != "" {
 		return disk.ExpandHome(a.Command)

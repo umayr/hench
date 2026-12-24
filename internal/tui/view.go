@@ -3,24 +3,25 @@ package tui
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/term"
+
 	"github.com/umayr/hench/internal/config"
 	"github.com/umayr/hench/internal/disk"
 	"github.com/umayr/hench/internal/transcript"
 	"github.com/umayr/hench/internal/worker"
-
-	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
-	"github.com/charmbracelet/x/term"
 )
 
 // Show shows a turn in this terminal until it's over and closed, or closed earlier.
 // Without a terminal it waits for the end and prints the turn.
-func Show(w *worker.Worker, first, turn int, c *config.Config) error {
+func Show(out io.Writer, w *worker.Worker, first, turn int, c *config.Config) error {
 	f := transcript.NewFollower(w, first, turn)
 	title := header(w, turn)
 	l := looksOf(c.View)
@@ -49,14 +50,14 @@ func Show(w *worker.Worker, first, turn int, c *config.Config) error {
 		}
 	}
 	// Leaves the transcript, with the calls opened there, in the scrollback.
-	fmt.Println(title + "\n")
+	fmt.Fprintln(out, title+"\n")
 	for _, r := range layout(f.Transcript.Items, painter{looks: l, cwd: w.Cwd, width: columns}.rows) {
-		fmt.Println(l.paint(r, 0))
+		fmt.Fprintln(out, l.paint(r, 0))
 	}
 	if f.Ended {
-		fmt.Println("\n" + footer(f.Result))
+		fmt.Fprintln(out, "\n"+footer(f.Result))
 	} else {
-		fmt.Printf("\n%s is still running. Watch it again with: hench attach %[1]s\n", w.Name)
+		fmt.Fprintf(out, "\n%s is still running. Watch it again with: hench attach %[1]s\n", w.Name)
 	}
 	return nil
 }
@@ -380,4 +381,5 @@ func (m *model) View() tea.View {
 	return v
 }
 
+// OnTerminal says whether someone can see and type here.
 func OnTerminal() bool { return term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd()) }

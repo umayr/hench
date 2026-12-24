@@ -183,6 +183,7 @@ type AgentCall struct {
 	Brief string
 }
 
+// After is the argument that follows a flag.
 func (c AgentCall) After(flag string) string {
 	if at := slices.Index(c.Args, flag); at >= 0 {
 		return c.Args[at+1]
@@ -190,6 +191,7 @@ func (c AgentCall) After(flag string) string {
 	return ""
 }
 
+// Has says whether a variable was set to anything.
 func (c AgentCall) Has(variable string) bool {
 	// The last one wins, and an empty one is as good as none.
 	value := ""
@@ -201,6 +203,7 @@ func (c AgentCall) Has(variable string) bool {
 	return value != ""
 }
 
+// Calls are the agents' runs so far.
 func (r *Rig) Calls() []AgentCall {
 	var all []AgentCall
 	for line := range strings.Lines(r.Read("calls")) {
@@ -227,6 +230,7 @@ func (r *Rig) Crash() (run, agent, child int) {
 	return pid("state/hench/parser/run-1"), pid("state/hench/parser/agent-1"), pid("child")
 }
 
+// Git runs git in a folder, without the user's settings on signing.
 func (r *Rig) Git(dir string, args ...string) string {
 	r.t.Helper()
 	settings := []string{"-c", "user.name=x", "-c", "user.email=x@x", "-c", "commit.gpgsign=false", "-c", "protocol.file.allow=always"}
@@ -248,6 +252,7 @@ func (r *Rig) Repo(name string) string {
 	return dir
 }
 
+// History lists the folders of deleted workers.
 func (r *Rig) History() []string {
 	found, _ := filepath.Glob(filepath.Join(r.Root, "state/hench/.history/*"))
 	return found
@@ -277,6 +282,7 @@ func Until(t *testing.T, what string, done func() bool) {
 	t.Fatal("gave up waiting for", what)
 }
 
+// Equal fails the test unless got is want.
 func Equal[T comparable](t *testing.T, got, want T) {
 	t.Helper()
 	if got != want {
@@ -284,6 +290,7 @@ func Equal[T comparable](t *testing.T, got, want T) {
 	}
 }
 
+// Same fails the test unless got has just the lines wanted.
 func Same(t *testing.T, got []string, want ...string) {
 	t.Helper()
 	if !slices.Equal(got, want) {
@@ -291,6 +298,7 @@ func Same(t *testing.T, got []string, want ...string) {
 	}
 }
 
+// Matches fails the test unless the pattern is in text.
 func Matches(t *testing.T, text, pattern string) {
 	t.Helper()
 	if !regexp.MustCompile(pattern).MatchString(text) {

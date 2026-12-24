@@ -11,9 +11,10 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/term"
+	"golang.org/x/sys/unix"
+
 	"github.com/umayr/hench/internal/config"
 	"github.com/umayr/hench/internal/worker"
-	"golang.org/x/sys/unix"
 )
 
 // underHeavy marks the commands of one that has a slot, so that a heavy command
@@ -24,7 +25,7 @@ type heavyCmd struct {
 	Command []string `arg:"" passthrough:"" name:"command" help:"The command and its arguments."`
 }
 
-func (h heavyCmd) Run(c *config.Config) error {
+func (h heavyCmd) Run(c *config.Config, p printer) error {
 	command := h.Command
 	if command[0] == "--" {
 		command = command[1:]
@@ -33,7 +34,7 @@ func (h heavyCmd) Run(c *config.Config) error {
 		return usageError("give the command to run")
 	}
 	if c.Heavy > 0 && os.Getenv(underHeavy) == "" {
-		slot, err := takeSlot(c.Heavy)
+		slot, err := takeSlot(c.Heavy, p)
 		if err != nil {
 			return err
 		}
@@ -47,7 +48,7 @@ func (h heavyCmd) Run(c *config.Config) error {
 	signals := make(chan os.Signal, 4)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	if err := cmd.Start(); err != nil {
-		fmt.Fprintf(os.Stderr, "hench: %v\n", err)
+		p.complain("%v", err)
 		return exitError(127) // As a shell does.
 	}
 	// Whoever is at the keyboard goes first. It fails when it already is as low.
@@ -73,7 +74,7 @@ func (h heavyCmd) Run(c *config.Config) error {
 
 // takeSlot waits for one of the slots all of the user's sessions share. A slot is a
 // locked file, which the system unlocks however its holder ends.
-func takeSlot(slots int) (*os.File, error) {
+func takeSlot(slots int, p printer) (*os.File, error) {
 	dir := filepath.Join(worker.Root(), ".heavy")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
@@ -94,7 +95,7 @@ func takeSlot(slots int) (*os.File, error) {
 			}
 		}
 		if !told {
-			fmt.Fprintf(os.Stderr, "hench: waiting, %d heavy commands are running\n", slots)
+			p.complain("waiting, %d heavy commands are running", slots)
 			told = true
 		}
 	}

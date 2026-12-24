@@ -1,8 +1,6 @@
 package cli
 
 import (
-	"fmt"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -46,7 +44,7 @@ type waitCmd struct {
 	JSON  bool     `help:"Print the result as JSON: a list when there are several workers."`
 }
 
-func (c waitCmd) Run() error {
+func (c waitCmd) Run(p printer) error {
 	limit := time.Duration(-1)
 	if c.For != "" {
 		var err error
@@ -81,14 +79,14 @@ func (c waitCmd) Run() error {
 	}
 	switch {
 	case c.JSON && len(all) == 1:
-		err = printJSON(list[0])
+		err = p.json(list[0])
 	case c.JSON:
-		err = printJSON(list)
+		err = p.json(list)
 	default:
 		for _, d := range list {
-			fmt.Printf("%s: %s\n", d.Name, d.Reason)
+			p.printf("%s: %s\n", d.Name, d.Reason)
 			if d.Question != "" {
-				fmt.Println(d.Question)
+				p.printf("%s\n", d.Question)
 			}
 		}
 	}
@@ -103,7 +101,7 @@ type statusCmd struct {
 	JSON  bool     `help:"Print it as JSON, one line per worker."`
 }
 
-func (c statusCmd) Run() error {
+func (c statusCmd) Run(p printer) error {
 	var chosen []*worker.Worker
 	for _, name := range c.Names {
 		w, err := worker.Load(name)
@@ -125,17 +123,17 @@ func (c statusCmd) Run() error {
 			}
 		}
 		if len(chosen) == 0 {
-			fmt.Fprintln(os.Stderr, "hench: no worker is running")
+			p.complain("no worker is running")
 		}
 	}
 	for _, w := range chosen {
-		p, err := tui.ProgressOf(w)
+		progress, err := tui.ProgressOf(w)
 		if err != nil {
 			return err
 		}
 		if !c.JSON {
-			fmt.Println(p)
-		} else if err := printJSON(p); err != nil {
+			p.printf("%s\n", progress)
+		} else if err := p.json(progress); err != nil {
 			return err
 		}
 	}
@@ -147,7 +145,7 @@ type reportCmd struct {
 	JSON bool   `help:"Print the result as JSON."`
 }
 
-func (c reportCmd) Run() error {
+func (c reportCmd) Run(p printer) error {
 	w, err := worker.Load(c.Name)
 	if err != nil {
 		return err
@@ -156,28 +154,27 @@ func (c reportCmd) Run() error {
 	if err != nil {
 		return err
 	}
-	say := func(format string, args ...any) { fmt.Fprintf(os.Stderr, "hench: "+format+"\n", args...) }
 	if c.JSON {
-		if err := printJSON(describe(w, r)); err != nil {
+		if err := p.json(describe(w, r)); err != nil {
 			return err
 		}
 		return status(r)
 	}
 	log := w.Files(w.Turn).Log
 	if r.State == worker.Running {
-		say("%s is still running; log: %s", w.Name, log)
+		p.complain("%s is still running; log: %s", w.Name, log)
 		return status(r)
 	}
 	if text := r.Text(); text != "" {
-		fmt.Println(text)
+		p.printf("%s\n", text)
 	}
 	if len(r.Denied) > 0 {
-		say("denied tool calls: %s", strings.Join(r.Denied, ", "))
+		p.complain("denied tool calls: %s", strings.Join(r.Denied, ", "))
 	}
 	if r.State == worker.Asking {
-		say("%s needs an answer; give it with: hench resume %[1]s", w.Name)
+		p.complain("%s needs an answer; give it with: hench resume %[1]s", w.Name)
 	} else if !r.OK {
-		say("%s failed (%s); log: %s", w.Name, r.Reason, log)
+		p.complain("%s failed (%s); log: %s", w.Name, r.Reason, log)
 	}
 	return status(r)
 }
@@ -186,7 +183,7 @@ type listCmd struct {
 	JSON bool `help:"Print them as JSON."`
 }
 
-func (l listCmd) Run() error {
+func (l listCmd) Run(p printer) error {
 	all, err := worker.All()
 	if err != nil {
 		return err
@@ -200,10 +197,10 @@ func (l listCmd) Run() error {
 		list = append(list, describe(w, r))
 	}
 	if l.JSON {
-		return printJSON(list)
+		return p.json(list)
 	}
 	for _, d := range list {
-		fmt.Printf("%-24s  %-9s  turn %d  %s  %s  %s\n", d.Name, d.State, d.Turn, d.Agent, d.Model, d.Cwd)
+		p.printf("%-24s  %-9s  turn %d  %s  %s  %s\n", d.Name, d.State, d.Turn, d.Agent, d.Model, d.Cwd)
 	}
 	return nil
 }

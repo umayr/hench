@@ -12,12 +12,12 @@ import (
 	"strconv"
 	"strings"
 
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/umayr/hench/internal/config"
 	"github.com/umayr/hench/internal/transcript"
 	"github.com/umayr/hench/internal/worker"
-
-	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 )
 
 // The programs that hench hands the terminal to for a while: one for git, one to search
@@ -45,6 +45,7 @@ func inTerminal(command, dir string, input io.Reader, done func(out string, err 
 		var failed *exec.ExitError
 		if errors.As(err, &failed) && failed.ExitCode() == 127 {
 			program, _, _ := strings.Cut(strings.TrimSpace(command), " ")
+			//lint:ignore ST1005 It's shown as it is, among other sentences.
 			err = fmt.Errorf("%s isn't installed.", program)
 		}
 		return done(out.String(), err)

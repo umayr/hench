@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -166,7 +167,7 @@ func agentsFiles(cwd string) []string {
 	return nil
 }
 
-func (c claudeAgent) run(t *turn) worker.Result {
+func (c claudeAgent) run(ctx context.Context, t *turn) worker.Result {
 	args, err := c.args(t.Worker, t.fresh)
 	if err != nil {
 		t.complain("%v", err)
@@ -180,7 +181,7 @@ func (c claudeAgent) run(t *turn) worker.Result {
 		}
 	}
 	reader := &ClaudeReader{Emit: t.emit}
-	return reader.outcome(t.stream(cmd, syscall.SIGINT, reader.Read), t.Schema != nil)
+	return reader.outcome(t.stream(ctx, cmd, syscall.SIGINT, reader.Read), t.Schema != nil)
 }
 
 // ClaudeReader turns Claude's stream-json into ACP updates.
@@ -236,6 +237,7 @@ type claudePart struct {
 	ToolName  string          `json:"tool_name"`
 }
 
+// Read takes one line of Claude's output.
 func (c *ClaudeReader) Read(line []byte) {
 	var event claudeEvent
 	if json.Unmarshal(line, &event) != nil {

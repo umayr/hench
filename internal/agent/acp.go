@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -74,7 +75,7 @@ type rpcMessage struct {
 
 var errGone = errors.New("the agent ended")
 
-func (a acpAgent) run(t *turn) worker.Result {
+func (a acpAgent) run(ctx context.Context, t *turn) worker.Result {
 	c := &acpClient{
 		turn: t, config: a.Agent, waiting: map[int]chan rpcMessage{},
 		changed: make(chan struct{}, 1), gone: make(chan struct{}),
@@ -87,21 +88,21 @@ func (a acpAgent) run(t *turn) worker.Result {
 	c.in = in
 	lines := &lineWriter{line: func(line []byte) {
 		_, _ = t.raw.Write(append(line, '\n'))
-		c.receive(line)
+		c.receive(ctx, line)
 	}}
 	cmd.Stdout = lines
 	if err := t.start(cmd); err != nil {
 		t.complain("%v", err)
 		return worker.Result{Reason: err.Error()}
 	}
-	ended := t.watchStop(cmd, func() { c.notify("session/cancel", map[string]any{"sessionId": t.Session}) })
+	ended := t.watchStop(ctx, cmd, func() { c.notify("session/cancel", map[string]any{"sessionId": t.Session}) })
 	var exit string
 	go func() {
 		exit = exitStatus(cmd, cmd.Wait())
 		close(c.gone)
 	}()
 
-	err = c.converse()
+	err = c.converse(ctx)
 	// The session is kept by the agent, so its process can go.
 	_ = in.Close()
 	_ = cmd.Process.Signal(syscall.SIGTERM)
@@ -133,7 +134,7 @@ func (a acpAgent) run(t *turn) worker.Result {
 }
 
 // converse opens the session, sends the brief and waits until the work is over.
-func (c *acpClient) converse() error {
+func (c *acpClient) converse(ctx context.Context) error {
 	brief, err := os.ReadFile(c.files.Brief)
 	if err != nil {
 		return err
@@ -215,7 +216,7 @@ func (c *acpClient) converse() error {
 			return fmt.Errorf("option %s: %w", id, err)
 		}
 	}
-	if c.stopped() {
+	if ctx.Err() != nil {
 		return errors.New("stopped")
 	}
 
@@ -230,7 +231,7 @@ func (c *acpClient) converse() error {
 	if err := c.call("session/prompt", prompt, nil); err != nil {
 		return err
 	}
-	return c.untilOver()
+	return c.untilOver(ctx)
 }
 
 func (c *acpClient) setOption(id string, value any) error {
@@ -270,7 +271,7 @@ func stopError(reason string, failure *acp.RPCError) error {
 
 // untilOver waits until the session has been idle for a while with nothing left
 // running in the background.
-func (c *acpClient) untilOver() error {
+func (c *acpClient) untilOver(ctx context.Context) error {
 	limit := acpBackground
 	if c.config.Background != "" {
 		limit, _ = config.ParseDuration(c.config.Background) // Checked with the settings.
@@ -295,7 +296,7 @@ func (c *acpClient) untilOver() error {
 			switch {
 			case !c.idle:
 				c.since = time.Time{}
-			case len(c.pending) == 0 || c.stopped():
+			case len(c.pending) == 0 || ctx.Err() != nil:
 				quiet = time.After(acpSettle)
 			default:
 				if c.since.IsZero() {
@@ -342,7 +343,7 @@ func (c *acpClient) call(method string, params, answer any) error {
 	}
 }
 
-func (c *acpClient) receive(line []byte) {
+func (c *acpClient) receive(ctx context.Context, line []byte) {
 	var message rpcMessage
 	if json.Unmarshal(line, &message) != nil {
 		return
@@ -352,7 +353,7 @@ func (c *acpClient) receive(line []byte) {
 		c.update(message.Params)
 	case message.Method == "session/request_permission":
 		// Not answered here: the agent may be waiting for hench to read on.
-		go c.permission(message)
+		go c.permission(ctx, message)
 	case message.Method != "" && message.ID != nil:
 		go c.send(rpcMessage{ID: message.ID, Error: &acp.RPCError{Code: -32601, Message: "hench doesn't do " + message.Method}})
 	case message.Method == "":
@@ -368,7 +369,7 @@ func (c *acpClient) receive(line []byte) {
 }
 
 // permission answers for the user, who isn't there: no, unless the settings say so.
-func (c *acpClient) permission(message rpcMessage) {
+func (c *acpClient) permission(ctx context.Context, message rpcMessage) {
 	var ask struct {
 		Title   string     `json:"title"`
 		Call    acp.Update `json:"toolCall"` // What version 1 has instead.
@@ -379,7 +380,7 @@ func (c *acpClient) permission(message rpcMessage) {
 	}
 	_ = json.Unmarshal(message.Params, &ask)
 	want := "reject_once"
-	if c.config.Allow && !c.stopped() {
+	if c.config.Allow && ctx.Err() == nil {
 		want = "allow_once"
 	} else {
 		title := ask.Title

@@ -25,7 +25,7 @@ type startCmd struct {
 	NoPane   bool   `help:"Open no pane."`
 }
 
-func (s startCmd) Run(c *config.Config) error {
+func (s startCmd) Run(c *config.Config, p printer) error {
 	w, err := s.worker(c)
 	if err != nil {
 		return err
@@ -40,7 +40,7 @@ func (s startCmd) Run(c *config.Config) error {
 	if err := w.Create(c, brief, s.Worktree); err != nil {
 		return err
 	}
-	return begin(w, c, s.NoPane)
+	return begin(w, c, s.NoPane, p)
 }
 
 // worker is the one the flags and settings describe, with nothing of it on disk yet.
@@ -92,7 +92,7 @@ func setLimit(w *worker.Worker, limit string) error {
 }
 
 // begin launches the worker's turn, opens its pane and says what was started.
-func begin(w *worker.Worker, c *config.Config, noPane bool) error {
+func begin(w *worker.Worker, c *config.Config, noPane bool, p printer) error {
 	if err := w.Launch(); err != nil {
 		return err
 	}
@@ -100,10 +100,10 @@ func begin(w *worker.Worker, c *config.Config, noPane bool) error {
 	if !noPane {
 		var err error
 		if pane, err = openPane(c, w); err != nil {
-			fmt.Fprintf(os.Stderr, "hench: could not open a pane, but %s is running: %v\n", w.Name, err)
+			p.complain("could not open a pane, but %s is running: %v", w.Name, err)
 		}
 	}
-	return printJSON(map[string]any{"name": w.Name, "turn": w.Turn, "pane": pane, "dir": w.Dir, "cwd": w.Cwd})
+	return p.json(map[string]any{"name": w.Name, "turn": w.Turn, "pane": pane, "dir": w.Dir, "cwd": w.Cwd})
 }
 
 type resumeCmd struct {
@@ -114,7 +114,7 @@ type resumeCmd struct {
 	NoPane bool   `help:"Open no pane."`
 }
 
-func (r resumeCmd) Run(c *config.Config) error {
+func (r resumeCmd) Run(c *config.Config, p printer) error {
 	w, err := worker.Load(r.Name)
 	if err != nil {
 		return err
@@ -143,5 +143,5 @@ func (r resumeCmd) Run(c *config.Config) error {
 	if err := w.Claim(message); err != nil {
 		return err
 	}
-	return begin(w, c, r.NoPane)
+	return begin(w, c, r.NoPane, p)
 }

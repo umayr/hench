@@ -10,6 +10,9 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/umayr/hench/internal/acp"
 	"github.com/umayr/hench/internal/agent"
 	"github.com/umayr/hench/internal/config"
@@ -18,9 +21,6 @@ import (
 	"github.com/umayr/hench/internal/rig"
 	"github.com/umayr/hench/internal/transcript"
 	"github.com/umayr/hench/internal/worker"
-
-	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 )
 
 // TestMain also runs the turns that a test launches from its own process.

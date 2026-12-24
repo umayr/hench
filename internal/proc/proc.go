@@ -31,6 +31,7 @@ type Family struct {
 	File    string // Where they are kept, for when hench's own process is killed.
 }
 
+// LoadFamily reads the family that was noted in a file, which may be of an earlier process.
 func LoadFamily(file string) Family {
 	f := Family{members: map[int]process{}}
 	data, _ := os.ReadFile(file)
@@ -55,6 +56,7 @@ func (f *Family) save() {
 	_ = disk.Replace(f.File, []byte(text.String()))
 }
 
+// Alive says whether any of them still runs.
 func (f *Family) Alive() bool {
 	for pid, p := range f.members {
 		if StartTime(pid) == p.started {

@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -105,7 +106,7 @@ func piProvider(model string) ([]string, error) {
 	return args, nil
 }
 
-func (p piAgent) run(t *turn) worker.Result {
+func (p piAgent) run(ctx context.Context, t *turn) worker.Result {
 	args, err := p.args(t.Worker, t.fresh)
 	if err == nil && t.Schema != nil {
 		var brief []byte
@@ -124,7 +125,7 @@ func (p piAgent) run(t *turn) worker.Result {
 	cmd.Env = append(os.Environ(), "PI_SUBAGENT_CHILD=1")
 	reader := &PiReader{Emit: t.emit}
 	// On SIGINT, Pi exits but leaves the command it was running behind.
-	r := reader.outcome(t.stream(cmd, syscall.SIGTERM, reader.Read))
+	r := reader.outcome(t.stream(ctx, cmd, syscall.SIGTERM, reader.Read))
 	matchSchema(&r, t.Schema)
 	return r
 }
@@ -177,6 +178,7 @@ type piEvent struct {
 	} `json:"result"`
 }
 
+// Read takes one line of Pi's output.
 func (p *PiReader) Read(line []byte) {
 	var event piEvent
 	if json.Unmarshal(line, &event) != nil {

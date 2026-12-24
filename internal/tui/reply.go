@@ -7,11 +7,11 @@ import (
 	"path/filepath"
 	"strings"
 
+	tea "charm.land/bubbletea/v2"
+
 	"github.com/umayr/hench/internal/proc"
 	"github.com/umayr/hench/internal/transcript"
 	"github.com/umayr/hench/internal/worker"
-
-	tea "charm.land/bubbletea/v2"
 )
 
 // startReply opens the box to type a message in, or says why there's none.

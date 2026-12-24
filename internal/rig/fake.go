@@ -20,6 +20,7 @@ import (
 
 func say(value any) { fmt.Println(string(acp.Raw(value))) }
 
+// Object is any JSON object.
 type Object = map[string]any
 
 // ownPart is a brief without what hench adds.

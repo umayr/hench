@@ -27,6 +27,7 @@ type Progress struct {
 	Usage   *acp.Usage   `json:"usage,omitempty"`
 }
 
+// ProgressOf reads how the worker's current turn goes.
 func ProgressOf(w *worker.Worker) (Progress, error) {
 	// Asked first, so that the log is complete when the turn has ended.
 	r, err := w.Status(w.Turn)
@@ -59,6 +60,7 @@ func ProgressOf(w *worker.Worker) (Progress, error) {
 	return p, nil
 }
 
+// String is the progress in two or three lines.
 func (p Progress) String() string {
 	ms := func(n int64) string { return shortTime(time.Duration(n) * time.Millisecond) }
 	head := fmt.Sprintf("%s: %s", p.Name, p.Reason)

@@ -10,12 +10,14 @@ import (
 	"strings"
 )
 
+// Notification is a line of a log.
 type Notification struct {
 	JSONRPC string       `json:"jsonrpc"`
 	Method  string       `json:"method"`
 	Params  UpdateParams `json:"params"`
 }
 
+// UpdateParams says which session an update is of.
 type UpdateParams struct {
 	SessionID string          `json:"sessionId"`
 	Update    json.RawMessage `json:"update"`
@@ -34,6 +36,7 @@ type Usage struct {
 	Output int64 `json:"output"`
 }
 
+// Add counts more tokens. Input has the cached ones too.
 func (u *Usage) Add(input, cached, output int64) {
 	u.Input, u.Cached, u.Output = u.Input+input, u.Cached+cached, u.Output+output
 }
@@ -74,11 +77,13 @@ type Update struct {
 	Description string `json:"description,omitempty"`
 }
 
+// Block is a piece of a message.
 type Block struct {
 	Type string `json:"type"`
 	Text string `json:"text,omitempty"`
 }
 
+// ToolContent is a piece of what a call gave: a block, a terminal or a diff.
 type ToolContent struct {
 	Type       string `json:"type"`
 	Content    *Block `json:"content,omitempty"`
@@ -98,11 +103,13 @@ type termOutput struct {
 	Data string `json:"data"`
 }
 
+// TermExit is how a command ended.
 type TermExit struct {
 	ExitCode *int   `json:"exitCode,omitempty"`
 	Signal   string `json:"signal,omitempty"`
 }
 
+// Background is something that still runs after the agent went idle.
 type Background struct {
 	Type       string `json:"type"`
 	TerminalID string `json:"terminalId,omitempty"`
@@ -110,6 +117,7 @@ type Background struct {
 	SessionID  string `json:"sessionId,omitempty"`
 }
 
+// PromptUsage is the tokens as an agent reports them.
 type PromptUsage struct {
 	Input  int64 `json:"inputTokens"`
 	Read   int64 `json:"cachedReadTokens"`
@@ -117,11 +125,13 @@ type PromptUsage struct {
 	Output int64 `json:"outputTokens"`
 }
 
+// RPCError is why a request failed.
 type RPCError struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
 }
 
+// Raw is value as JSON.
 func Raw(value any) json.RawMessage {
 	data, err := json.Marshal(value)
 	if err != nil {
@@ -130,14 +140,17 @@ func Raw(value any) json.RawMessage {
 	return data
 }
 
+// MessageChunk is a part of the message with an id.
 func MessageChunk(id, text string) Update {
 	return Update{Kind: "agent_message_chunk", MessageID: id, Content: Raw(Block{Type: "text", Text: text})}
 }
 
+// TextContent is a call's content when that's just text.
 func TextContent(text string) json.RawMessage {
 	return Raw([]ToolContent{{Type: "content", Content: &Block{Type: "text", Text: text}}})
 }
 
+// StateUpdate says whether the session is running or idle, and with what in the background.
 func StateUpdate(state, stopReason string, work []Background) Update {
 	if work == nil {
 		work = []Background{}
@@ -173,6 +186,7 @@ func ToolTitle(name string, input map[string]any) string {
 	return name
 }
 
+// DecodeOutput is a terminal's output, which comes in base64.
 func DecodeOutput(data string) string {
 	text, err := base64.StdEncoding.DecodeString(data)
 	if err != nil {

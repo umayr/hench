@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,9 +13,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/umayr/hench/internal/acp"
 	"github.com/umayr/hench/internal/config"
@@ -22,7 +24,6 @@ import (
 	"github.com/umayr/hench/internal/proc"
 	"github.com/umayr/hench/internal/transcript"
 	"github.com/umayr/hench/internal/worker"
-	"golang.org/x/sys/unix"
 )
 
 // turn is one run of an agent, as the process that owns it sees it.
@@ -32,10 +33,6 @@ type turn struct {
 	fresh            bool   // Whether the agent has no session yet.
 	version          string // Hench's own, for the agents that ask.
 	log, raw, errors *os.File
-	// Closed when someone asks the turn to stop.
-	stop chan struct{}
-	// Whether that was because it took too long.
-	tooLong atomic.Bool
 	// Lines on the agent's standard error that say nothing about the work.
 	noise *regexp.Regexp
 	// The agent's commands, to end them if it can't. Only watchStop's goroutine looks.
@@ -44,6 +41,9 @@ type turn struct {
 	mu sync.Mutex // Guards the log.
 }
 
+// errTooLong is why a turn was stopped that reached its limit.
+var errTooLong = errors.New("the turn took too long")
+
 // Supervise runs a turn from start to result. It is the whole life of a
 // `hench _run` process; panes and commands only read the files it writes.
 func Supervise(dir string, number int, version string) error {
@@ -51,61 +51,81 @@ func Supervise(dir string, number int, version string) error {
 	if err != nil {
 		return err
 	}
-	t := &turn{Worker: w, files: w.Files(number), version: version, stop: make(chan struct{})}
-	t.family.File = t.files.Family
-	// Opened only once, so a turn can't run twice.
-	if t.log, err = os.OpenFile(t.files.Log, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600); err != nil {
+	t, err := openTurn(w, number, version)
+	if err != nil {
 		return err
 	}
-	for file, open := range map[string]**os.File{t.files.Raw: &t.raw, t.files.Errors: &t.errors} {
-		if *open, err = os.OpenFile(file, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err != nil {
-			return err
-		}
-	}
-	if err := proc.Record(t.files.Run, os.Getpid()); err != nil {
-		return err
-	}
-	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, syscall.SIGTERM, syscall.SIGINT)
 	signal.Ignore(syscall.SIGHUP)
-	var limit <-chan time.Time
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer cancel()
 	if w.Limit != "" {
-		allowed, err := config.ParseDuration(w.Limit)
+		limit, err := config.ParseDuration(w.Limit)
 		if err != nil {
 			return err
 		}
-		limit = time.After(allowed)
+		ctx, cancel = context.WithTimeoutCause(ctx, limit, errTooLong)
+		defer cancel()
 	}
-	go func() {
-		select {
-		case <-signals:
-		case <-limit:
-			t.tooLong.Store(true)
-		}
-		close(t.stop)
-	}()
 
 	began := time.Now()
 	settings, err := config.Load()
 	var r worker.Result
 	if err == nil {
-		var a agent
-		if a, err = newAgent(settings, w.Agent); err == nil {
-			err = t.catchUp()
-		}
-		if err == nil {
-			err = t.explain(settings)
-		}
-		if err == nil {
-			t.emit(acp.StateUpdate("running", "", nil))
-			r = a.run(t)
-		}
+		r, err = t.work(ctx, settings)
 	}
 	if err != nil {
 		t.complain("%v", err)
 		r = worker.Result{Reason: err.Error()}
 	}
 	r.DurationMS = time.Since(began).Milliseconds()
+	t.judge(ctx, &r)
+	if err := disk.WriteJSON(t.files.Result, r); err != nil {
+		return err
+	}
+	if err := runOnFinish(settings, w, r); err != nil {
+		fmt.Fprintf(t.errors, "hench: on_finish: %v\n", err)
+	}
+	return nil
+}
+
+// openTurn opens the turn's files, and notes that this process runs it.
+func openTurn(w *worker.Worker, number int, version string) (*turn, error) {
+	t := &turn{Worker: w, files: w.Files(number), version: version}
+	t.family.File = t.files.Family
+	var err error
+	// Opened only once, so a turn can't run twice.
+	if t.log, err = os.OpenFile(t.files.Log, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600); err != nil {
+		return nil, err
+	}
+	if t.raw, err = os.OpenFile(t.files.Raw, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err != nil {
+		return nil, err
+	}
+	if t.errors, err = os.OpenFile(t.files.Errors, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err != nil {
+		return nil, err
+	}
+	return t, proc.Record(t.files.Run, os.Getpid())
+}
+
+// work completes the brief and has the agent do it. The error is for what kept the agent
+// from being run.
+func (t *turn) work(ctx context.Context, settings *config.Config) (worker.Result, error) {
+	a, err := newAgent(settings, t.Agent)
+	if err != nil {
+		return worker.Result{}, err
+	}
+	if err := t.catchUp(); err != nil {
+		return worker.Result{}, err
+	}
+	if err := t.explain(settings); err != nil {
+		return worker.Result{}, err
+	}
+	t.emit(acp.StateUpdate("running", "", nil))
+	return a.run(ctx, t), nil
+}
+
+// judge says how the turn stands from what the agent made of it and why it was stopped,
+// if it was.
+func (t *turn) judge(ctx context.Context, r *worker.Result) {
 	if r.OK && t.Schema == nil {
 		r.Question = questionIn(r.Report)
 	}
@@ -114,9 +134,9 @@ func Supervise(dir string, number int, version string) error {
 		r.OK, r.State, r.Reason = false, worker.Asking, "needs an answer"
 	case r.OK:
 		r.State, r.Reason = worker.Finished, "finished"
-	case t.tooLong.Load():
-		r.State, r.Reason = worker.Failed, "reached its limit of "+w.Limit
-	case t.stopped():
+	case errors.Is(context.Cause(ctx), errTooLong):
+		r.State, r.Reason = worker.Failed, "reached its limit of "+t.Limit
+	case ctx.Err() != nil:
 		r.State, r.Reason = worker.Stopped, "stopped"
 	default:
 		r.State = worker.Failed
@@ -124,13 +144,6 @@ func Supervise(dir string, number int, version string) error {
 	if r.Denied == nil {
 		r.Denied = []string{}
 	}
-	if err := disk.WriteJSON(t.files.Result, r); err != nil {
-		return err
-	}
-	if err := runOnFinish(settings, w, r); err != nil {
-		fmt.Fprintf(t.errors, "hench: on_finish: %v\n", err)
-	}
-	return nil
 }
 
 // catchUp adds the briefs of the turns before that ended without the agent doing or
@@ -180,15 +193,6 @@ func heard(w *worker.Worker, turn int) bool {
 	return found
 }
 
-func (t *turn) stopped() bool {
-	select {
-	case <-t.stop:
-		return true
-	default:
-		return false
-	}
-}
-
 // complain notes a problem of hench's own beside the agent's.
 func (t *turn) complain(format string, args ...any) {
 	_, _ = t.Write(fmt.Appendf(nil, "hench: "+format+"\n", args...))
@@ -236,10 +240,10 @@ func (t *turn) start(cmd *exec.Cmd) error {
 	return proc.Record(t.files.Agent, cmd.Process.Pid)
 }
 
-// watchStop asks for a stop with ask once someone wants one, and kills the agent
+// watchStop asks for a stop with ask once ctx is done, and kills the agent
 // if that takes too long, then whatever it left in its group. Call the result when
 // it ended.
-func (t *turn) watchStop(cmd *exec.Cmd, ask func()) func() {
+func (t *turn) watchStop(ctx context.Context, cmd *exec.Cmd, ask func()) func() {
 	ended, done := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)
@@ -251,7 +255,7 @@ func (t *turn) watchStop(cmd *exec.Cmd, ask func()) func() {
 				return
 			case <-look.C:
 				t.family.Look(cmd.Process.Pid)
-			case <-t.stop:
+			case <-ctx.Done():
 				t.family.Look(cmd.Process.Pid)
 				waiting = false
 			}
@@ -272,7 +276,7 @@ func (t *turn) watchStop(cmd *exec.Cmd, ask func()) func() {
 // stream runs an agent that reads the brief on its input and prints one JSON event
 // per line, until it exits. It returns the exit status, empty when that's 0, or why
 // it could not run.
-func (t *turn) stream(cmd *exec.Cmd, stop syscall.Signal, read func(line []byte)) string {
+func (t *turn) stream(ctx context.Context, cmd *exec.Cmd, stop syscall.Signal, read func(line []byte)) string {
 	brief, err := os.Open(t.files.Brief)
 	if err != nil {
 		t.complain("%v", err)
@@ -291,12 +295,12 @@ func (t *turn) stream(cmd *exec.Cmd, stop syscall.Signal, read func(line []byte)
 		t.complain("%v", err)
 		return err.Error()
 	}
-	ended := t.watchStop(cmd, func() { _ = cmd.Process.Signal(stop) })
+	ended := t.watchStop(ctx, cmd, func() { _ = cmd.Process.Signal(stop) })
 	err = cmd.Wait()
 	ended()
 	lines.flush()
 	exit := exitStatus(cmd, err)
-	if exit != "" || t.stopped() {
+	if exit != "" || ctx.Err() != nil {
 		t.family.Kill()
 	}
 	return exit

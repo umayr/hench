@@ -12,19 +12,19 @@ type attachCmd struct {
 	Name string `arg:""`
 }
 
-func (a attachCmd) Run(c *config.Config) error {
+func (a attachCmd) Run(c *config.Config, p printer) error {
 	w, err := worker.Load(a.Name)
 	if err != nil {
 		return err
 	}
-	return tui.Show(w, 1, w.Turn, c)
+	return tui.Show(p.out, w, 1, w.Turn, c)
 }
 
 type stopCmd struct {
 	Name string `arg:""`
 }
 
-func (s stopCmd) Run() error {
+func (s stopCmd) Run(p printer) error {
 	w, err := worker.Load(s.Name)
 	if err != nil {
 		return err
@@ -36,7 +36,7 @@ func (s stopCmd) Run() error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("%s: %s\n", w.Name, r.Reason)
+	p.printf("%s: %s\n", w.Name, r.Reason)
 	return nil
 }
 
@@ -46,7 +46,7 @@ type rmCmd struct {
 	Ignored      bool     `help:"Delete files that git ignores in that folder too, such as installed packages."`
 }
 
-func (c rmCmd) Run(settings *config.Config) error {
+func (c rmCmd) Run(settings *config.Config, p printer) error {
 	var all []*worker.Worker
 	for _, name := range c.Names {
 		w, err := worker.Load(name)
@@ -69,7 +69,7 @@ func (c rmCmd) Run(settings *config.Config) error {
 		if err := w.Delete(settings, c.KeepWorktree); err != nil {
 			return err
 		}
-		fmt.Printf("%s: deleted\n", w.Name)
+		p.printf("%s: deleted\n", w.Name)
 	}
 	return nil
 }

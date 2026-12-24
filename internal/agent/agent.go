@@ -1,6 +1,9 @@
+// Package agent runs the turns of workers with Claude, Pi or any agent that speaks ACP.
 package agent
 
 import (
+	"context"
+
 	"github.com/umayr/hench/internal/config"
 	"github.com/umayr/hench/internal/worker"
 )
@@ -9,8 +12,8 @@ import (
 type agent interface {
 	// prepare fills in the worker's model, and refuses what the agent can't do.
 	prepare(w *worker.Worker) error
-	// run does one turn and says how it ended.
-	run(t *turn) worker.Result
+	// run does one turn and says how it ended. It stops the agent when ctx is done.
+	run(ctx context.Context, t *turn) worker.Result
 }
 
 func newAgent(c *config.Config, name string) (agent, error) {
