@@ -1,4 +1,5 @@
-package main
+// Package proc follows processes that may outlive the ones that started them.
+package proc
 
 import (
 	"fmt"
@@ -8,11 +9,13 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/umayr/hench/internal/disk"
 )
 
 // How often a running agent's commands are noted. Each time is one system call. One
 // that starts in the moment before its agent crashes can be missed.
-const familyEvery = 500 * time.Millisecond
+const FamilyEvery = 500 * time.Millisecond
 
 // process is one that runs, as the kernel lists it.
 type process struct {
@@ -20,16 +23,16 @@ type process struct {
 	started     int64
 }
 
-// family is the programs an agent started, by pid. Agents put each command in a
+// Family is the programs an agent started, by pid. Agents put each command in a
 // process group of its own, and when an agent dies nothing ties its commands to it,
 // so they are noted while it lives.
-type family struct {
+type Family struct {
 	members map[int]process
-	file    string // Where they are kept, for when hench's own process is killed.
+	File    string // Where they are kept, for when hench's own process is killed.
 }
 
-func loadFamily(file string) family {
-	f := family{members: map[int]process{}}
+func LoadFamily(file string) Family {
+	f := Family{members: map[int]process{}}
 	data, _ := os.ReadFile(file)
 	for line := range strings.Lines(string(data)) {
 		var p process
@@ -41,28 +44,28 @@ func loadFamily(file string) family {
 }
 
 // save writes them down, in full or not at all.
-func (f *family) save() {
-	if f.file == "" {
+func (f *Family) save() {
+	if f.File == "" {
 		return
 	}
 	var text strings.Builder
 	for pid, p := range f.members {
 		fmt.Fprintln(&text, pid, p.started)
 	}
-	_ = replaceFile(f.file, []byte(text.String()))
+	_ = disk.Replace(f.File, []byte(text.String()))
 }
 
-func (f *family) alive() bool {
+func (f *Family) Alive() bool {
 	for pid, p := range f.members {
-		if startTime(pid) == p.started {
+		if StartTime(pid) == p.started {
 			return true
 		}
 	}
 	return false
 }
 
-// look notes what root has started that still runs.
-func (f *family) look(root int) {
+// Look notes what root has started that still runs.
+func (f *Family) Look(root int) {
 	known := map[int]process{}
 	all := processes()
 	for _, p := range all {
@@ -87,32 +90,32 @@ func (f *family) look(root int) {
 	}
 }
 
-// kill ends those that still run, with what they started since.
-func (f *family) kill() {
+// Kill ends those that still run, with what they started since.
+func (f *Family) Kill() {
 	if len(f.members) == 0 {
 		return
 	}
-	f.look(-1)
+	f.Look(-1)
 	for pid, p := range f.members {
-		if startTime(pid) == p.started {
+		if StartTime(pid) == p.started {
 			_ = syscall.Kill(pid, syscall.SIGKILL)
 		}
 	}
 	// The kernel takes a moment.
-	for deadline := time.Now().Add(time.Second); f.alive() && time.Now().Before(deadline); {
+	for deadline := time.Now().Add(time.Second); f.Alive() && time.Now().Before(deadline); {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
 
-// recordProcess notes which process does a job. A pid and a start time are never
+// Record notes which process does a job. A pid and a start time are never
 // reused together.
-func recordProcess(file string, pid int) error {
-	return replaceFile(file, fmt.Appendf(nil, "%d %d\n", pid, startTime(pid)))
+func Record(file string, pid int) error {
+	return disk.Replace(file, fmt.Appendf(nil, "%d %d\n", pid, StartTime(pid)))
 }
 
-// recordedProcess is the pid in a file written by recordProcess, or 0 when that
+// Recorded is the pid in a file written by recordProcess, or 0 when that
 // process is gone.
-func recordedProcess(file string) int {
+func Recorded(file string) int {
 	data, err := os.ReadFile(file)
 	if err != nil {
 		return 0
@@ -120,13 +123,13 @@ func recordedProcess(file string) int {
 	first, second, _ := strings.Cut(strings.TrimSpace(string(data)), " ")
 	pid, _ := strconv.Atoi(first)
 	started, _ := strconv.ParseInt(second, 10, 64)
-	if pid <= 0 || started == 0 || startTime(pid) != started {
+	if pid <= 0 || started == 0 || StartTime(pid) != started {
 		return 0
 	}
 	return pid
 }
 
-// quote makes text one word for the shell.
-func quote(text string) string {
+// Quote makes text one word for the shell.
+func Quote(text string) string {
 	return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'"
 }

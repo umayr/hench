@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/term"
+	"github.com/umayr/hench/internal/config"
 	"golang.org/x/sys/unix"
 )
 
@@ -22,7 +23,7 @@ type heavyCmd struct {
 	Command []string `arg:"" passthrough:"" name:"command" help:"The command and its arguments."`
 }
 
-func (h heavyCmd) Run(c *config) error {
+func (h heavyCmd) Run(c *config.Config) error {
 	command := h.Command
 	if command[0] == "--" {
 		command = command[1:]
@@ -72,7 +73,7 @@ func (h heavyCmd) Run(c *config) error {
 // takeSlot waits for one of the slots all of the user's sessions share. A slot is a
 // locked file, which the system unlocks however its holder ends.
 func takeSlot(slots int) (*os.File, error) {
-	dir := filepath.Join(stateRoot(), ".heavy")
+	dir := filepath.Join(Root(), ".heavy")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}

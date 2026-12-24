@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/umayr/hench/internal/config"
+
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -48,7 +50,7 @@ func inTerminal(command, dir string, input io.Reader, done func(out string, err 
 }
 
 // openGit shows a worker's folder in the user's git program.
-func openGit(t toolsConfig, w *worker) tea.Cmd {
+func openGit(t config.Tools, w *worker) tea.Cmd {
 	say := func(text string) tea.Cmd { return func() tea.Msg { return noteMsg(text) } }
 	command := t.Git
 	if command == "auto" {
@@ -119,12 +121,12 @@ func parseHit(line string) (hit, bool) {
 	}
 	item, err := strconv.Atoi(parts[1])
 	call, failed := strconv.Atoi(parts[2])
-	return hit{parts[0], item, call, line[strings.LastIndexByte(line, '\t')+1:]}, err == nil && failed == nil && item >= 0
+	return hit{dir: parts[0], item: item, call: call, text: line[strings.LastIndexByte(line, '\t')+1:]}, err == nil && failed == nil && item >= 0
 }
 
 // inState is a worker's folder, from the state folder.
 func inState(w *worker) string {
-	rel, _ := filepath.Rel(stateRoot(), w.dir)
+	rel, _ := filepath.Rel(Root(), w.dir)
 	return rel
 }
 
@@ -135,7 +137,7 @@ func eachLine(t *transcript, w *worker, each func(hit)) {
 	dir := inState(w)
 	add := func(at, in int, text string) {
 		if text = strings.TrimSpace(clean(text)); text != "" {
-			each(hit{dir, at, in, text})
+			each(hit{dir: dir, item: at, call: in, text: text})
 		}
 	}
 	addCall := func(at, in int, call *item) {
@@ -165,10 +167,10 @@ func eachLine(t *transcript, w *worker, each func(hit)) {
 type pickedMsg struct{ hit }
 
 // pick has the user choose one of the lines in input.
-func pick(t toolsConfig, input io.Reader) tea.Cmd {
+func pick(t config.Tools, input io.Reader) tea.Cmd {
 	return inTerminal(t.Search, "", input, func(out string, err error) tea.Msg {
 		if h, ok := parseHit(out); ok && err == nil {
-			return pickedMsg{h}
+			return pickedMsg{hit: h}
 		}
 		// It exits with 1 when nothing matched, and 130 when it was closed.
 		var failed *exec.ExitError
@@ -180,7 +182,7 @@ func pick(t toolsConfig, input io.Reader) tea.Cmd {
 }
 
 // search looks through one transcript.
-func search(t toolsConfig, w *worker, in *transcript) tea.Cmd {
+func search(t config.Tools, w *worker, in *transcript) tea.Cmd {
 	// All of it is read here, since the transcript may grow meanwhile.
 	var all strings.Builder
 	eachLine(in, w, func(h hit) { all.WriteString(h.line("")) })
@@ -188,13 +190,13 @@ func search(t toolsConfig, w *worker, in *transcript) tea.Cmd {
 }
 
 // searchAll looks through those of all the workers. They are read while the user types.
-func searchAll(t toolsConfig, all []*worker) tea.Cmd {
+func searchAll(t config.Tools, all []*worker) tea.Cmd {
 	reader, writer := io.Pipe()
 	go func() {
 		out := bufio.NewWriter(writer)
 		var err error
 		for _, w := range all {
-			f := newFollower(w, 1, w.Turn)
+			f := NewFollower(w, 1, w.Turn)
 			f.log.each(f.transcript.addLine)
 			_ = f.log.file.Close()
 			eachLine(&f.transcript, w, func(h hit) {

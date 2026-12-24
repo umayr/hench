@@ -18,6 +18,11 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/umayr/hench/internal/acp"
+	"github.com/umayr/hench/internal/config"
+	"github.com/umayr/hench/internal/disk"
+	"github.com/umayr/hench/internal/proc"
 )
 
 // The test binary is also hench itself and the fake agents it runs.
@@ -36,7 +41,7 @@ func TestMain(m *testing.M) {
 	}
 }
 
-func say(value any) { fmt.Println(string(raw(value))) }
+func say(value any) { fmt.Println(string(acp.Raw(value))) }
 
 type object = map[string]any
 
@@ -52,7 +57,7 @@ func noteCall() string {
 	input = []byte(ownPart(string(input)))
 	cwd, _ := os.Getwd()
 	file, _ := os.OpenFile(os.Getenv("HENCH_TEST_CALLS"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	fmt.Fprintln(file, string(raw(object{"args": os.Args[1:], "cwd": cwd, "env": os.Environ(), "brief": string(input)})))
+	fmt.Fprintln(file, string(acp.Raw(object{"args": os.Args[1:], "cwd": cwd, "env": os.Environ(), "brief": string(input)})))
 	file.Close()
 	return strings.TrimSpace(string(input))
 }
@@ -154,7 +159,7 @@ func fakeACP() {
 		send(object{"method": "session/update", "params": object{"sessionId": session, "update": update}})
 	}
 	message := func(id, text string) object {
-		return object{"sessionUpdate": "agent_message_chunk", "messageId": id, "content": block{"text", text}}
+		return object{"sessionUpdate": "agent_message_chunk", "messageId": id, "content": acp.Block{Type: "text", Text: text}}
 	}
 	state := func(state string, work ...object) object {
 		if work == nil {
@@ -175,7 +180,7 @@ func fakeACP() {
 			Result json.RawMessage
 			Params struct {
 				SessionID string `json:"sessionId"`
-				Prompt    []block
+				Prompt    []acp.Block
 			}
 		}
 		_ = json.Unmarshal(in.Bytes(), &ask)
@@ -204,8 +209,8 @@ func fakeACP() {
 			go func() {
 				if v1 {
 					tell(id, object{"sessionUpdate": "tool_call", "toolCallId": "1", "title": "ls", "kind": "execute", "status": "completed"})
-					tell(id, object{"sessionUpdate": "agent_message_chunk", "content": block{"text", "did "}})
-					tell(id, object{"sessionUpdate": "agent_message_chunk", "content": block{"text", brief}})
+					tell(id, object{"sessionUpdate": "agent_message_chunk", "content": acp.Block{Type: "text", Text: "did "}})
+					tell(id, object{"sessionUpdate": "agent_message_chunk", "content": acp.Block{Type: "text", Text: brief}})
 					reply(object{"stopReason": "end_turn"})
 					return
 				}
@@ -280,7 +285,7 @@ func rigFor(t *testing.T) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &rig{t, root, filepath.Join(root, "state/hench/parser")}
+	r := &rig{t: t, root: root, dir: filepath.Join(root, "state/hench/parser")}
 	self, _ := os.Executable()
 	for _, name := range []string{"claude", "pi", "acp"} {
 		r.write("bin/"+name, fmt.Sprintf("#!/bin/sh\nHENCH_TEST_AS=%s exec '%s' \"$@\"\n", name, self))
@@ -353,7 +358,7 @@ func (r *rig) runWith(env []string, input string, args ...string) ran {
 	if err != nil && !errors.As(err, &exit) {
 		r.t.Fatal(err)
 	}
-	return ran{cmd.ProcessState.ExitCode(), out.String(), errs.String()}
+	return ran{code: cmd.ProcessState.ExitCode(), out: out.String(), err: errs.String()}
 }
 
 func (r *rig) run(input string, args ...string) ran {
@@ -471,8 +476,8 @@ func TestLogIsACPAndTheAgentsOwnOutputIsKept(t *testing.T) {
 	r.ok("", "wait", "parser")
 	var kinds []string
 	for line := range strings.Lines(r.read("state/hench/parser/log-1.jsonl")) {
-		var n notification
-		var u update
+		var n acp.Notification
+		var u acp.Update
 		if json.Unmarshal([]byte(line), &n) != nil || json.Unmarshal(n.Params.Update, &u) != nil || n.Method != "session/update" {
 			t.Fatal(line)
 		}
@@ -558,7 +563,7 @@ func TestStopKillsAnAgentThatDoesNotListen(t *testing.T) {
 	r.write("bin/claude", "#!/bin/sh\ntrap '' INT TERM\nsleep 60 &\necho up >&2\nwhile :; do sleep 1; done\n")
 	r.ok("one", "start", "parser")
 	until(t, "the agent", func() bool { return r.read("state/hench/parser/errors-1.txt") != "" })
-	agent := recordedProcess(filepath.Join(r.dir, "agent-1"))
+	agent := proc.Recorded(filepath.Join(r.dir, "agent-1"))
 	equal(t, r.ok("", "stop", "parser"), "parser: stopped\n")
 	until(t, "its commands to go", func() bool { return syscall.Kill(-agent, 0) != nil })
 }
@@ -598,11 +603,11 @@ func (r *rig) crash() (run, agent, child int) {
 func TestCommandsOfAKilledAgentAreEnded(t *testing.T) {
 	r := newRig(t)
 	_, agent, child := r.crash()
-	time.Sleep(familyEvery + 500*time.Millisecond)
+	time.Sleep(proc.FamilyEvery + 500*time.Millisecond)
 	end(t, agent)
 	got := r.run("", "wait", "parser", "--for", "20s")
 	equal(t, got.out, "parser: no result, killed by SIGKILL\n")
-	equal(t, startTime(child), 0)
+	equal(t, proc.StartTime(child), 0)
 }
 
 func TestKilledHenchIsNoticedAndItsAgentCanBeStopped(t *testing.T) {
@@ -615,7 +620,7 @@ func TestKilledHenchIsNoticedAndItsAgentCanBeStopped(t *testing.T) {
 	matches(t, r.run("two", "resume", "parser").err, "still running")
 	matches(t, r.run("", "rm", "parser").err, "still running")
 	r.ok("", "stop", "parser")
-	equal(t, startTime(agent)+startTime(child), 0)
+	equal(t, proc.StartTime(agent)+proc.StartTime(child), 0)
 	r.ok("two", "resume", "parser")
 	equal(t, r.ok("", "wait", "parser", "--for", "20s"), "parser: finished\n")
 }
@@ -625,7 +630,7 @@ func TestStopEndsWhatTheAgentLeftRunning(t *testing.T) {
 	r.write("bin/claude", "#!/bin/sh\nsleep 60 &\necho up >&2\ntrap 'exit 0' INT\nwhile :; do sleep 0.1; done\n")
 	r.ok("one", "start", "parser")
 	until(t, "the agent", func() bool { return r.read("state/hench/parser/errors-1.txt") != "" })
-	agent := recordedProcess(filepath.Join(r.dir, "agent-1"))
+	agent := proc.Recorded(filepath.Join(r.dir, "agent-1"))
 	r.ok("", "stop", "parser")
 	until(t, "its command to go", func() bool { return syscall.Kill(-agent, 0) != nil })
 }
@@ -760,7 +765,7 @@ func TestWorkerIsNeverLostWhileItStarts(t *testing.T) {
 		files := w.files(turn)
 		_ = os.WriteFile(files.brief, nil, 0o600)
 		recorded := make(chan error)
-		go func() { recorded <- recordProcess(files.run, os.Getpid()) }()
+		go func() { recorded <- proc.Record(files.run, os.Getpid()) }()
 		for waiting := true; waiting; {
 			select {
 			case err := <-recorded:
@@ -975,7 +980,7 @@ func TestWorkerAsksAndIsAnswered(t *testing.T) {
 	last := r.calls()[len(r.calls())-1]
 	equal(t, strings.TrimSpace(last.Brief), "80")
 	equal(t, last.after("--resume") != "", true)
-	equal(t, isFile(r.dir+"/brief-2.md.sent"), false)
+	equal(t, disk.IsFile(r.dir+"/brief-2.md.sent"), false)
 	// JSON has no room for a question.
 	r.ok("QUESTION: what?", "start", "strict", "--schema", r.write("schema.json", `{"type":"object"}`))
 	equal(t, r.ok("", "wait", "strict"), "strict: finished\n")
@@ -1204,11 +1209,11 @@ func TestCommandLeftByAKilledHenchAndAgentCanBeStopped(t *testing.T) {
 	run, agent, child := r.crash()
 	until(t, "the note", func() bool { return strings.Contains(r.read("state/hench/parser/family-1"), fmt.Sprint(child)) })
 	end(t, run, agent)
-	until(t, "their end", func() bool { return startTime(run)+startTime(agent) == 0 })
+	until(t, "their end", func() bool { return proc.StartTime(run)+proc.StartTime(agent) == 0 })
 	matches(t, r.run("", "wait", "parser").out, "a command it started still runs")
 	matches(t, r.run("", "rm", "parser").err, "still running")
 	equal(t, r.ok("", "stop", "parser"), "parser: ended without a result\n")
-	equal(t, startTime(child), 0)
+	equal(t, proc.StartTime(child), 0)
 	r.ok("", "rm", "parser")
 }
 
@@ -1317,8 +1322,8 @@ func TestKeepLogsDeletesOldWorkersOnly(t *testing.T) {
 	r.write("state/hench/.DS_Store", "Finder's")
 	r.ok("hold", "start", "lost")
 	files := (&worker{dir: filepath.Join(r.root, "state/hench/lost")}).files(1)
-	until(t, "the agent", func() bool { return recordedProcess(files.agent) != 0 })
-	end(t, recordedProcess(files.run), recordedProcess(files.agent))
+	until(t, "the agent", func() bool { return proc.Recorded(files.agent) != 0 })
+	end(t, proc.Recorded(files.run), proc.Recorded(files.agent))
 	past := time.Now().Add(-48 * time.Hour)
 	until(t, "the end", func() bool { return strings.Contains(r.run("", "wait", "lost", "--for", "0s").out, "ended") })
 	if err := os.Chtimes(filepath.Join(r.root, "state/hench/lost/log-1.jsonl"), past, past); err != nil {
@@ -1341,12 +1346,12 @@ func TestSkillIsPrinted(t *testing.T) {
 
 func TestDurations(t *testing.T) {
 	for text, want := range map[string]time.Duration{"1h30m": 90 * time.Minute, "1.5s": 1500 * time.Millisecond, "14d": 14 * 24 * time.Hour} {
-		if got, err := parseDuration(text); err != nil || got != want {
+		if got, err := config.ParseDuration(text); err != nil || got != want {
 			t.Errorf("%s: %v %v", text, got, err)
 		}
 	}
 	for _, text := range []string{"", "soon", "5", "-1s"} {
-		if _, err := parseDuration(text); err == nil {
+		if _, err := config.ParseDuration(text); err == nil {
 			t.Errorf("%q passed", text)
 		}
 	}

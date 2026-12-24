@@ -70,7 +70,7 @@ func newScreen(t *transcript, l looks, cwd, title string) *screen {
 	}
 }
 
-func (s *screen) painter() painter { return painter{s.looks, s.cwd, s.columns} }
+func (s *screen) painter() painter { return painter{looks: s.looks, cwd: s.cwd, width: s.columns} }
 
 // layout is all rows. A long transcript is redrawn often but few of its items
 // change, so each item's rows are kept until something in it does.
@@ -88,7 +88,7 @@ func (s *screen) layout() []row {
 		}
 		hit, found := s.cache[i]
 		if !found || hit.key != key.String() {
-			hit = cached{key.String(), p.rows(i)}
+			hit = cached{key: key.String(), rows: p.rows(i)}
 			s.cache[i] = hit
 		}
 		return hit.rows
@@ -266,7 +266,7 @@ func (s *screen) spin(text string, frame, y int) string {
 	if !found || strings.TrimSpace(before) != "" {
 		return text
 	}
-	at := loader{len(before), y, s.state}
+	at := loader{x: len(before), y: y, state: s.state}
 	if y > 0 && y <= s.height() {
 		at.state = running
 	}

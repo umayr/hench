@@ -8,6 +8,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/umayr/hench/internal/config"
+	"github.com/umayr/hench/internal/disk"
 )
 
 var errIgnored = errors.New("ignored files")
@@ -39,7 +42,7 @@ func (w *worker) addWorktree(folder string) error {
 			return err
 		}
 	}
-	path := expandHome(folder)
+	path := disk.ExpandHome(folder)
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(repo, path)
 	}
@@ -62,7 +65,7 @@ func (w *worker) worktreeGone() bool {
 // submodules are the ones checked out in a worktree, and theirs. Each has a clone of its
 // own there.
 func submodules(dir string) ([]string, error) {
-	if !isFile(filepath.Join(dir, ".gitmodules")) {
+	if !disk.IsFile(filepath.Join(dir, ".gitmodules")) {
 		return nil, nil
 	}
 	found, err := git(dir, "submodule", "--quiet", "foreach", "--quiet", "--recursive", "pwd")
@@ -199,7 +202,7 @@ func checkUnsaved(all []*worker, ignoredToo bool) error {
 }
 
 // delete removes the worker and, unless it's to be kept, its worktree. Ask checkUnsaved first.
-func (w *worker) delete(c *config, keepWorktree bool) error {
+func (w *worker) delete(c *config.Config, keepWorktree bool) error {
 	if !keepWorktree {
 		if err := w.removeWorktree(); err != nil {
 			return err

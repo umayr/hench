@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+
+	"github.com/umayr/hench/internal/disk"
 )
 
 // idle fails when something of the worker still runs. Two processes on one session would
@@ -37,7 +39,7 @@ func (w *worker) claim(message []byte) error {
 
 // reply sends the worker a message after a turn, and returns it as it is from then on.
 func (w *worker) reply(turn int, message string) (*worker, error) {
-	next, err := readWorker(w.dir) // It may have changed since the view opened.
+	next, err := Read(w.dir) // It may have changed since the view opened.
 	if err != nil {
 		return nil, err
 	}
@@ -54,4 +56,4 @@ func (w *worker) reply(turn int, message string) (*worker, error) {
 }
 
 // answered says whether the worker was sent a message after this turn.
-func (w *worker) answered(turn int) bool { return isFile(w.files(turn + 1).brief) }
+func (w *worker) answered(turn int) bool { return disk.IsFile(w.files(turn + 1).brief) }

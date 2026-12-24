@@ -9,6 +9,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/umayr/hench/internal/acp"
+	"github.com/umayr/hench/internal/config"
+	"github.com/umayr/hench/internal/disk"
+
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -32,11 +36,11 @@ type entry struct {
 // spent is what a turn used, and when it ended.
 type spent struct {
 	when time.Time
-	usage
+	acp.Usage
 }
 
 // over says whether the entry stays as it is until the worker's next turn.
-func (e *entry) over() bool { return isFile(e.worker.files(e.worker.Turn).result) }
+func (e *entry) over() bool { return disk.IsFile(e.worker.files(e.worker.Turn).result) }
 
 func newEntry(w *worker, deleted bool) (*entry, error) {
 	r, err := w.status(w.Turn)
@@ -52,8 +56,8 @@ func newEntry(w *worker, deleted bool) (*entry, error) {
 	for n := 1; n <= w.Turn; n++ {
 		file := w.files(n).result
 		var each result
-		if info, err := os.Stat(file); err == nil && readJSON(file, &each) == nil && each.Usage != nil {
-			e.spent = append(e.spent, spent{info.ModTime(), *each.Usage})
+		if info, err := os.Stat(file); err == nil && disk.ReadJSON(file, &each) == nil && each.Usage != nil {
+			e.spent = append(e.spent, spent{when: info.ModTime(), Usage: *each.Usage})
 			e.tokens += each.Usage.Input + each.Usage.Output
 		}
 	}
@@ -180,13 +184,13 @@ func minutes(d time.Duration) string {
 // browser is the list of workers as a Bubble Tea program. A transcript is a program of
 // its own, run in between.
 type browser struct {
-	config        *config
+	config        *config.Config
 	looks         looks
 	columns, rows int
 	entries       []*entry
 	history       []*entry
 	historyAt     time.Time         // The history as of when.
-	today         usage             // What the turns that ended today used.
+	today         acp.Usage         // What the turns that ended today used.
 	watches       map[string]*watch // What the running workers do, by their folder.
 	filter        string
 	selected      string // The folder of the selected worker.
@@ -218,7 +222,7 @@ func (l listLoaders) String() string { return l.looks.turn(l.loaders, l.frame) }
 // How often the list is read again. Each time is a few small files for every worker.
 const refreshEvery = 2 * time.Second
 
-func newBrowser(c *config) *browser {
+func newBrowser(c *config.Config) *browser {
 	return &browser{
 		config: c, looks: looksOf(c.View), columns: 80, rows: 24, pressed: -1,
 		spin: time.Duration(c.View.SpinnerMS) * time.Millisecond,
@@ -233,7 +237,7 @@ func (b *browser) load() error {
 		known[e.worker.dir] = e
 	}
 	read := func(dir string, deleted bool) ([]*entry, error) {
-		all, err := workersIn(dir)
+		all, err := In(dir)
 		var entries []*entry
 		for _, w := range all {
 			if e := known[w.dir]; e != nil && e.state != running && e.worker.Turn == w.Turn && e.over() {
@@ -256,7 +260,7 @@ func (b *browser) load() error {
 		}
 		b.historyAt = info.ModTime()
 	}
-	live, err := read(stateRoot(), false)
+	live, err := read(Root(), false)
 	if err != nil {
 		return err
 	}
@@ -267,11 +271,11 @@ func (b *browser) load() error {
 	b.follow(live)
 	year, month, day := time.Now().Date()
 	midnight := time.Date(year, month, day, 0, 0, 0, 0, time.Local)
-	b.today = usage{}
+	b.today = acp.Usage{}
 	for _, e := range b.entries {
 		for _, s := range e.spent {
 			if !s.when.Before(midnight) {
-				b.today.add(s.Input, s.Cached, s.Output)
+				b.today.Add(s.Input, s.Cached, s.Output)
 			}
 		}
 	}
@@ -292,7 +296,7 @@ func (b *browser) follow(live []*entry) {
 		}
 		path := e.worker.files(e.worker.Turn).log
 		if watches[path] = b.watches[path]; watches[path] == nil {
-			watches[path] = newWatch(e.worker)
+			watches[path] = NewWatch(e.worker)
 		}
 		e.follow(watches[path])
 	}
@@ -384,7 +388,7 @@ func (b *browser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if len(b.loaders) == 0 { // They're scrolled or filtered away.
 			return b, after(b.spin, spinMsg{})
 		}
-		return b, tea.Batch(tea.Raw(listLoaders{b}), after(b.spin, spinMsg{}))
+		return b, tea.Batch(tea.Raw(listLoaders{browser: b}), after(b.spin, spinMsg{}))
 	case tea.WindowSizeMsg:
 		b.columns, b.rows = msg.Width, msg.Height
 	case tea.MouseWheelMsg:
@@ -504,7 +508,7 @@ func (b *browser) end(e *entry) tea.Cmd {
 		if e.deleted {
 			return os.RemoveAll(e.worker.dir)
 		}
-		w, err := readWorker(e.worker.dir)
+		w, err := Read(e.worker.dir)
 		if err != nil {
 			return err
 		}
@@ -781,7 +785,7 @@ func (b *browser) draw() []string {
 				text = " " + b.text(line, false, t)
 			}
 			if line.entry != nil && !line.second && line.entry.state == running {
-				b.loaders = append(b.loaders, loader{2, len(drawn), back})
+				b.loaders = append(b.loaders, loader{x: 2, y: len(drawn), state: back})
 			}
 		} else if len(shown) == 0 && n == len(all) {
 			text = dim("    None match.")
@@ -862,7 +866,7 @@ func (b *browser) View() tea.View {
 }
 
 // browse shows the list of workers, and the transcript of each that is chosen, until it's closed.
-func browse(c *config) error {
+func browse(c *config.Config) error {
 	if !onTerminal() {
 		return errors.New("browse needs a terminal; hench list prints the workers")
 	}
@@ -886,7 +890,7 @@ func browse(c *config) error {
 		if b.chosen.deleted {
 			title += dim(" · deleted")
 		}
-		m := newModel(newFollower(w, 1, w.Turn), title, c)
+		m := newModel(NewFollower(w, 1, w.Turn), title, c)
 		m.screen.back = true
 		m.closing = true // Rex would bring back the transcript without the list.
 		m.screen.columns, m.screen.rows = b.columns, b.rows

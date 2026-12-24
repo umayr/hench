@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/umayr/hench/internal/proc"
+
 	tea "charm.land/bubbletea/v2"
 )
 
@@ -92,7 +94,7 @@ func (m *model) edit() tea.Cmd {
 		return nil
 	}
 	editor := cmp.Or(os.Getenv("VISUAL"), os.Getenv("EDITOR"), "vi")
-	return inTerminal(editor+" "+quote(file.Name()), "", nil, func(_ string, err error) tea.Msg {
+	return inTerminal(editor+" "+proc.Quote(file.Name()), "", nil, func(_ string, err error) tea.Msg {
 		text, failed := os.ReadFile(file.Name())
 		_ = os.Remove(file.Name())
 		if err := errors.Join(err, failed); err != nil {

@@ -10,11 +10,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/umayr/hench/internal/acp"
+	"github.com/umayr/hench/internal/config"
+	"github.com/umayr/hench/internal/disk"
+	"github.com/umayr/hench/internal/proc"
+
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
-var testLooks = looksOf(defaultConfig().View)
+var testLooks = looksOf(config.Default().View)
 
 // turnOf is a transcript of Claude's events.
 func turnOf(events ...any) *transcript {
@@ -24,9 +29,9 @@ func turnOf(events ...any) *transcript {
 }
 
 func claudeEvents(t *transcript, events ...any) {
-	reader := &claudeReader{emit: func(u update) { t.add(raw(u)) }}
+	reader := &claudeReader{emit: func(u acp.Update) { t.add(acp.Raw(u)) }}
 	for _, event := range events {
-		reader.read(raw(event))
+		reader.read(acp.Raw(event))
 	}
 }
 
@@ -46,7 +51,7 @@ func refused(id, content string) object {
 }
 
 func rowsOf(t *transcript, columns int, cwd string) []row {
-	return layout(t.items, painter{testLooks, cwd, columns}.rows)
+	return layout(t.items, painter{looks: testLooks, cwd: cwd, width: columns}.rows)
 }
 
 // shown is the text of the rows, without the padding around steps.
@@ -144,13 +149,13 @@ func TestRowKeepsItsBackgroundToTheEdge(t *testing.T) {
 }
 
 func TestColoursAreTheUsers(t *testing.T) {
-	v := defaultConfig().View
-	equal(t, looksOf(v)[running], look{"●", "38;2;189;147;249", "48;2;51;45;70", "38;2;248;248;242"})
+	v := config.Default().View
+	equal(t, looksOf(v)[running], look{mark: "●", fore: "38;2;189;147;249", back: "48;2;51;45;70", text: "38;2;248;248;242"})
 	equal(t, looksOf(v)[stopped].back, "48;2;33;34;44")
 	v.Background, v.Text = "#ffffff", "#000000"
 	light := looksOf(v)
 	// The default colours' own backgrounds are for the dark one.
-	equal(t, light[running], look{"●", "38;2;189;147;249", "48;2;248;243;255", "38;2;0;0;0"})
+	equal(t, light[running], look{mark: "●", fore: "38;2;189;147;249", back: "48;2;248;243;255", text: "38;2;0;0;0"})
 	equal(t, light.paint(row{text: "a" + red("b"), state: stopped}, 3),
 		"\x1b[0;38;2;0;0;0;48;2;255;255;255ma\x1b[31mb\x1b[38;2;0;0;0m \x1b[0m")
 }
@@ -213,7 +218,7 @@ type testScreen struct{ *screen }
 func screenOf(turn *transcript, rows int) testScreen {
 	s := newScreen(turn, testLooks, "/w/app", "title")
 	s.columns, s.rows = 80, rows
-	return testScreen{s}
+	return testScreen{screen: s}
 }
 
 func (s testScreen) lines() []string { return s.at(0) }
@@ -373,30 +378,30 @@ func TestBackgroundCommandRunsUntilItsOwnEnd(t *testing.T) {
 	} {
 		turn := &transcript{}
 		var states []string
-		reader := &claudeReader{emit: func(u update) {
-			turn.add(raw(u))
+		reader := &claudeReader{emit: func(u acp.Update) {
+			turn.add(acp.Raw(u))
 			if u.State != "" {
 				states = append(states, fmt.Sprint(u.State, len(*u.Background)))
 			}
 		}}
 		started := answered("1", "Command running in background with ID: b1.")
 		started["tool_use_result"] = object{"backgroundTaskId": "b1"}
-		reader.read(raw(bash("1", "x")))
-		reader.read(raw(started))
-		reader.read(raw(object{"type": "result", "subtype": "success"}))
+		reader.read(acp.Raw(bash("1", "x")))
+		reader.read(acp.Raw(started))
+		reader.read(acp.Raw(object{"type": "result", "subtype": "success"}))
 		matches(t, shown(turn, 80)[0], "●")
 		status, _, _ := strings.Cut(summary, " ")
-		reader.read(raw(object{"type": "system", "subtype": "task_notification", "task_id": "b1", "tool_use_id": "1", "status": status, "summary": summary}))
+		reader.read(acp.Raw(object{"type": "system", "subtype": "task_notification", "task_id": "b1", "tool_use_id": "1", "status": status, "summary": summary}))
 		matches(t, shown(turn, 80)[0], mark)
-		reader.read(raw(object{"type": "system", "subtype": "init"}))
+		reader.read(acp.Raw(object{"type": "system", "subtype": "init"}))
 		same(t, states, "running1", "idle1", "idle0", "running0")
 	}
 }
 
 func TestWokenTurnReportsItsLastMessageAndEveryDenial(t *testing.T) {
-	reader := &claudeReader{emit: func(update) {}}
-	reader.read(raw(object{"type": "result", "subtype": "success", "result": "waiting", "permission_denials": []object{{"tool_name": "Bash"}}}))
-	reader.read(raw(object{"type": "result", "subtype": "success", "result": "done"}))
+	reader := &claudeReader{emit: func(acp.Update) {}}
+	reader.read(acp.Raw(object{"type": "result", "subtype": "success", "result": "waiting", "permission_denials": []object{{"tool_name": "Bash"}}}))
+	reader.read(acp.Raw(object{"type": "result", "subtype": "success", "result": "done"}))
 	r := reader.outcome("", false)
 	equal(t, fmt.Sprintf("%v %s %v", r.OK, r.Report, r.Denied), "true done [Bash]")
 	equal(t, reader.outcome("exit 1", false).OK, false)
@@ -405,7 +410,7 @@ func TestWokenTurnReportsItsLastMessageAndEveryDenial(t *testing.T) {
 
 func TestPiEventsReadAsTheStepsTheViewShows(t *testing.T) {
 	turn := &transcript{}
-	reader := &piReader{emit: func(u update) { turn.add(raw(u)) }}
+	reader := &piReader{emit: func(u acp.Update) { turn.add(acp.Raw(u)) }}
 	for _, event := range []any{
 		object{"type": "message_end", "message": object{"role": "assistant", "content": []object{
 			{"type": "text", "text": "Checking."},
@@ -419,7 +424,7 @@ func TestPiEventsReadAsTheStepsTheViewShows(t *testing.T) {
 		object{"type": "tool_execution_end", "toolCallId": "2", "result": object{"content": []object{}, "structuredContent": "text"}},
 		"not an event",
 	} {
-		reader.read(raw(event))
+		reader.read(acp.Raw(event))
 	}
 	turn.items[0].open = true
 	same(t, shown(turn, 80), "  ● ▼ Bash + Edit: Checking.", "    ✗ Bash failed · exit 1 · ls: no such file · $ ls /no", "    ✓ Edit a.go")
@@ -478,10 +483,10 @@ func TestTailReadsLinesAsTheyGrow(t *testing.T) {
 // A pane that nothing happens in must cost nothing but looking at the files.
 func TestViewDrawsOnlyWhenSomethingChanged(t *testing.T) {
 	w := &worker{Name: "x", Turn: 1, dir: t.TempDir()}
-	if err := recordProcess(w.files(1).run, os.Getpid()); err != nil {
+	if err := proc.Record(w.files(1).run, os.Getpid()); err != nil {
 		t.Fatal(err)
 	}
-	f := newFollower(w, 1, 1)
+	f := NewFollower(w, 1, 1)
 	m := &model{follower: f, screen: newScreen(&f.transcript, testLooks, "/", "title"), spin: time.Hour, frame: 1}
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 20})
 	m.View()
@@ -489,7 +494,7 @@ func TestViewDrawsOnlyWhenSomethingChanged(t *testing.T) {
 	m.Update(pollMsg{})
 	m.View()
 	equal(t, m.drawn == drawn, true)
-	line := string(raw(notification{"2.0", "session/update", updateParams{Update: raw(messageChunk("a", "hi"))}})) + "\n"
+	line := string(acp.Raw(acp.Notification{JSONRPC: "2.0", Method: "session/update", Params: acp.UpdateParams{Update: acp.Raw(acp.MessageChunk("a", "hi"))}})) + "\n"
 	if err := os.WriteFile(w.files(1).log, []byte(line), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -529,8 +534,8 @@ func TestViewStaysOnceItsWorkerIsDeleted(t *testing.T) {
 	for state, shown := range map[string]tea.ProgramState{"finished": tea.ProgramStateDone, "asking": tea.ProgramStateIdle} {
 		w := &worker{Name: "x", Turn: 1, dir: t.TempDir()}
 		_ = os.WriteFile(w.files(1).log, nil, 0o600)
-		_ = writeJSON(w.files(1).result, result{OK: state == "finished", State: workerState(state), Reason: state, Question: "Which?"})
-		f := newFollower(w, 1, 1)
+		_ = disk.WriteJSON(w.files(1).result, result{OK: state == "finished", State: State(state), Reason: state, Question: "Which?"})
+		f := NewFollower(w, 1, 1)
 		claudeEvents(&f.transcript, text("All done."))
 		m := &model{follower: f, screen: newScreen(&f.transcript, testLooks, "/", "title"), program: "hench"}
 		m.Update(tea.WindowSizeMsg{Width: 80, Height: 20})
@@ -562,11 +567,11 @@ func TestViewClosesOnceItsTurnIsLongOver(t *testing.T) {
 	} {
 		w := &worker{Name: "x", Turn: 1, dir: t.TempDir()}
 		_ = os.WriteFile(w.files(1).log, nil, 0o600)
-		_ = writeJSON(w.files(1).result, result{OK: each.ok, State: workerState(each.state)})
+		_ = disk.WriteJSON(w.files(1).result, result{OK: each.ok, State: State(each.state)})
 		if each.resumed {
 			_ = os.WriteFile(w.files(2).brief, nil, 0o600)
 		}
-		f := newFollower(w, 1, 1)
+		f := NewFollower(w, 1, 1)
 		m := &model{follower: f, screen: newScreen(&f.transcript, testLooks, "/", "title"), closeAfter: time.Hour}
 		quits := func(idle time.Duration) bool {
 			m.touched, m.closing = now().Add(-idle), false
@@ -589,7 +594,7 @@ func TestViewClosesOnceItsTurnIsLongOver(t *testing.T) {
 
 func TestTitleAndMessageSayWhatTheWorkerDoes(t *testing.T) {
 	w := &worker{Name: "x", Model: "claude-bridge/small", Turn: 1, dir: t.TempDir()}
-	f := newFollower(w, 1, 1)
+	f := NewFollower(w, 1, 1)
 	m := &model{follower: f, screen: newScreen(&f.transcript, testLooks, "/w/app", "title")}
 	shows := func(state tea.ProgramState, message string) {
 		t.Helper()
@@ -625,8 +630,8 @@ func TestViewIsBlockedUntilItsQuestionIsAnswered(t *testing.T) {
 	for _, file := range []string{w.files(1).log, w.files(1).brief} {
 		_ = os.WriteFile(file, nil, 0o600)
 	}
-	_ = writeJSON(w.files(1).result, result{State: "asking", Reason: "needs an answer", Question: "**Which** port?"})
-	f := newFollower(w, 1, 1)
+	_ = disk.WriteJSON(w.files(1).result, result{State: "asking", Reason: "needs an answer", Question: "**Which** port?"})
+	f := NewFollower(w, 1, 1)
 	m := &model{follower: f, screen: newScreen(&f.transcript, testLooks, "/", "title")}
 	m.poll()
 	m.Update(goneMsg{})
@@ -643,7 +648,7 @@ func TestViewIsBlockedUntilItsQuestionIsAnswered(t *testing.T) {
 
 func TestViewComesBackUnlessItWasClosed(t *testing.T) {
 	w := &worker{Name: "x", Turn: 1, dir: t.TempDir()}
-	f := newFollower(w, 1, 1)
+	f := NewFollower(w, 1, 1)
 	m := &model{follower: f, screen: newScreen(&f.transcript, testLooks, "/", "title")}
 	m.program = "hench"
 	same(t, m.View().ProgramResume.Args, "hench", "attach", "x")
@@ -664,11 +669,11 @@ func TestOwnNameIsThePathUnlessTheNameFindsIt(t *testing.T) {
 }
 
 func TestAppIsTheAgentUnlessSet(t *testing.T) {
-	c := &config{Agents: map[string]agentConfig{"claude-acp": {ACP: "x", App: "claude-code"}, "codex": {ACP: "x"}}}
+	c := &config.Config{Agents: map[string]config.Agent{"claude-acp": {ACP: "x", App: "claude-code"}, "codex": {ACP: "x"}}}
 	for agent, app := range map[string]string{"claude": "claude-code", "pi": "pi", "codex": "codex", "claude-acp": "claude-code"} {
-		equal(t, c.app(agent), app)
+		equal(t, c.App(agent), app)
 	}
-	c = defaultConfig()
-	c.Agents = map[string]agentConfig{"pi": {App: "not a name"}}
-	equal(t, c.check() != nil, true)
+	c = config.Default()
+	c.Agents = map[string]config.Agent{"pi": {App: "not a name"}}
+	equal(t, c.Check() != nil, true)
 }

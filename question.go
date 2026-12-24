@@ -5,6 +5,9 @@ import (
 	"os"
 	"regexp"
 	"strings"
+
+	"github.com/umayr/hench/internal/config"
+	"github.com/umayr/hench/internal/proc"
 )
 
 // howToAsk is sent with a worker's first brief, whichever agent it is, unless the
@@ -12,7 +15,7 @@ import (
 const howToAsk = `No one is at the keyboard. If you can't finish without a decision or a fact that only whoever wrote this has, do what you can without it, then end your last message with a line that starts with "QUESTION:" and asks for it. The answer comes as your next message.`
 
 // explain adds to a worker's first brief what every worker needs to know.
-func (t *turn) explain(c *config) error {
+func (t *turn) explain(c *config.Config) error {
 	if !t.fresh {
 		return nil
 	}
@@ -25,7 +28,7 @@ func (t *turn) explain(c *config) error {
 		if err != nil {
 			return err
 		}
-		more += "\n\n" + fmt.Sprintf(howToHeavy, quote(self))
+		more += "\n\n" + fmt.Sprintf(howToHeavy, proc.Quote(self))
 	}
 	if more == "" {
 		return nil

@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/umayr/hench/internal/disk"
 )
 
 func TestHeavyCommandsShareTheSlots(t *testing.T) {
@@ -17,7 +19,7 @@ func TestHeavyCommandsShareTheSlots(t *testing.T) {
 	go func() {
 		first <- r.run("", "heavy", "sh", "-c", `sleep 5 >/dev/null 2>&1 & touch "$0"; while [ ! -e "$1" ]; do sleep 0.05; done`, held, free)
 	}()
-	until(t, "the first", func() bool { return isFile(held) })
+	until(t, "the first", func() bool { return disk.IsFile(held) })
 	second := make(chan ran, 1)
 	go func() { second <- r.run("", "heavy", "--", "echo", "-n", "ran") }()
 	select {

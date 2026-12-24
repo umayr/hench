@@ -10,6 +10,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/umayr/hench/internal/proc"
 )
 
 // What a Claude session or a terminal tells its children about itself. A worker
@@ -53,7 +55,7 @@ func (w *worker) launch() error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	_ = recordProcess(w.files(w.Turn).run, cmd.Process.Pid)
+	_ = proc.Record(w.files(w.Turn).run, cmd.Process.Pid)
 	return cmd.Process.Release()
 }
 

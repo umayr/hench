@@ -9,9 +9,9 @@ import (
 	"strings"
 
 	"github.com/alecthomas/kong"
-
 	"github.com/charmbracelet/x/term"
 	"github.com/pelletier/go-toml/v2"
+	"github.com/umayr/hench/internal/config"
 )
 
 type usageError string
@@ -54,8 +54,8 @@ type cli struct {
 // build is what the program itself knows about this build.
 type build struct{ version, skill string }
 
-// runCLI runs hench with its arguments and gives its exit status.
-func runCLI(args []string, b build) int {
+// Run runs hench with its arguments and gives its exit status.
+func Run(args []string, b build) int {
 	parser := kong.Must(&cli{}, kong.Name("hench"),
 		kong.Description("Run headless coding agents in the background, with a pane to watch each."),
 		kong.Vars{"version": b.version}, kong.ConfigureHelp(kong.HelpOptions{Compact: true}))
@@ -70,11 +70,11 @@ func runCLI(args []string, b build) int {
 		fmt.Fprintf(os.Stderr, "hench: %v\nSee hench --help.\n", err)
 		return exitUsage
 	}
-	c := defaultConfig()
+	c := config.Default()
 	switch command, _, _ := strings.Cut(ctx.Command(), " "); command {
 	case "start", "resume", "attach", "browse", "rm", "config", "heavy", "_view":
 		// Only what needs the settings stops when they're wrong.
-		if c, err = loadConfig(); err != nil {
+		if c, err = config.Load(); err != nil {
 			fmt.Fprintf(os.Stderr, "hench: %v\n", err)
 			return exitFailed
 		}
@@ -87,7 +87,7 @@ func runCLI(args []string, b build) int {
 		return 0
 	case errors.As(err, &exit):
 		return int(exit)
-	case errors.As(err, &usage), errors.Is(err, errInvalidName):
+	case errors.As(err, &usage), errors.Is(err, ErrInvalidName):
 		fmt.Fprintf(os.Stderr, "hench: %v\n", err)
 		return exitUsage
 	}
@@ -117,12 +117,12 @@ func printJSON(value any) error {
 
 type configCmd struct{}
 
-func (configCmd) Run(c *config) error {
+func (configCmd) Run(c *config.Config) error {
 	data, err := toml.Marshal(c)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("# %s\n\n%s", configFile(), data)
+	fmt.Printf("# %s\n\n%s", config.File(), data)
 	return nil
 }
 
@@ -138,14 +138,14 @@ type runCmd struct {
 	Turn int    `arg:""`
 }
 
-func (r runCmd) Run(b build) error { return superviseTurn(r.Dir, r.Turn, b.version) }
+func (r runCmd) Run(b build) error { return Supervise(r.Dir, r.Turn, b.version) }
 
 type viewCmd runCmd
 
-func (v viewCmd) Run(c *config) error {
-	w, err := readWorker(v.Dir)
+func (v viewCmd) Run(c *config.Config) error {
+	w, err := Read(v.Dir)
 	if err != nil {
 		return err
 	}
-	return view(w, v.Turn, v.Turn, c)
+	return Show(w, v.Turn, v.Turn, c)
 }

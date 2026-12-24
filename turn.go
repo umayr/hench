@@ -16,6 +16,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/umayr/hench/internal/acp"
+	"github.com/umayr/hench/internal/config"
+	"github.com/umayr/hench/internal/disk"
+	"github.com/umayr/hench/internal/proc"
 	"golang.org/x/sys/unix"
 )
 
@@ -35,20 +39,20 @@ type turn struct {
 	// Lines on the agent's standard error that say nothing about the work.
 	noise *regexp.Regexp
 	// The agent's commands, to end them if it can't. Only watchStop's goroutine looks.
-	family family
+	family proc.Family
 
 	mu sync.Mutex // Guards the log.
 }
 
-// superviseTurn runs a turn from start to result. It is the whole life of a
+// Supervise runs a turn from start to result. It is the whole life of a
 // `hench _run` process; panes and commands only read the files it writes.
-func superviseTurn(dir string, number int, version string) error {
-	w, err := readWorker(dir)
+func Supervise(dir string, number int, version string) error {
+	w, err := Read(dir)
 	if err != nil {
 		return err
 	}
 	t := &turn{worker: w, files: w.files(number), version: version, stop: make(chan struct{})}
-	t.family.file = t.files.family
+	t.family.File = t.files.family
 	// Opened only once, so a turn can't run twice.
 	if t.log, err = os.OpenFile(t.files.log, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600); err != nil {
 		return err
@@ -58,7 +62,7 @@ func superviseTurn(dir string, number int, version string) error {
 			return err
 		}
 	}
-	if err := recordProcess(t.files.run, os.Getpid()); err != nil {
+	if err := proc.Record(t.files.run, os.Getpid()); err != nil {
 		return err
 	}
 	signals := make(chan os.Signal, 1)
@@ -66,7 +70,7 @@ func superviseTurn(dir string, number int, version string) error {
 	signal.Ignore(syscall.SIGHUP)
 	var limit <-chan time.Time
 	if w.Limit != "" {
-		allowed, err := parseDuration(w.Limit)
+		allowed, err := config.ParseDuration(w.Limit)
 		if err != nil {
 			return err
 		}
@@ -82,7 +86,7 @@ func superviseTurn(dir string, number int, version string) error {
 	}()
 
 	began := time.Now()
-	settings, err := loadConfig()
+	settings, err := config.Load()
 	var r result
 	if err == nil {
 		var a agent
@@ -93,7 +97,7 @@ func superviseTurn(dir string, number int, version string) error {
 			err = t.explain(settings)
 		}
 		if err == nil {
-			t.emit(stateUpdate("running", "", nil))
+			t.emit(acp.StateUpdate("running", "", nil))
 			r = a.run(t)
 		}
 	}
@@ -107,20 +111,20 @@ func superviseTurn(dir string, number int, version string) error {
 	}
 	switch {
 	case r.Question != "":
-		r.OK, r.State, r.Reason = false, stateAsking, "needs an answer"
+		r.OK, r.State, r.Reason = false, Asking, "needs an answer"
 	case r.OK:
-		r.State, r.Reason = stateFinished, "finished"
+		r.State, r.Reason = Finished, "finished"
 	case t.tooLong.Load():
-		r.State, r.Reason = stateFailed, "reached its limit of "+w.Limit
+		r.State, r.Reason = Failed, "reached its limit of "+w.Limit
 	case t.stopped():
-		r.State, r.Reason = stateStopped, "stopped"
+		r.State, r.Reason = Stopped, "stopped"
 	default:
-		r.State = stateFailed
+		r.State = Failed
 	}
 	if r.Denied == nil {
 		r.Denied = []string{}
 	}
-	if err := writeJSON(t.files.result, r); err != nil {
+	if err := disk.WriteJSON(t.files.result, r); err != nil {
 		return err
 	}
 	if err := runOnFinish(settings, w, r); err != nil {
@@ -163,11 +167,11 @@ func (t *turn) catchUp() error {
 // heard says whether the agent did or said anything in a turn.
 func heard(w *worker, turn int) bool {
 	r, _ := w.status(turn)
-	found := r.OK || r.State == stateAsking || r.State == stateFailed && r.Report != ""
+	found := r.OK || r.State == Asking || r.State == Failed && r.Report != ""
 	log := tail{path: w.files(turn).log}
 	log.each(func(line []byte) {
-		var n notification
-		var u update
+		var n acp.Notification
+		var u acp.Update
 		if !found && json.Unmarshal(line, &n) == nil && json.Unmarshal(n.Params.Update, &u) == nil {
 			found = strings.HasPrefix(u.Kind, "agent_") || strings.HasPrefix(u.Kind, "tool_call")
 		}
@@ -199,18 +203,18 @@ func (t *turn) Write(data []byte) (int, error) {
 		}
 	}
 	if text := strings.Join(lines, "\n"); text != "" {
-		t.emit(update{Kind: "notice", Severity: "warning", Title: text})
+		t.emit(acp.Update{Kind: "notice", Severity: "warning", Title: text})
 	}
 	return t.errors.Write(data)
 }
 
-func (t *turn) emit(u update) { t.pass(raw(u)) }
+func (t *turn) emit(u acp.Update) { t.pass(acp.Raw(u)) }
 
 // pass logs an update as it came, including what hench has no use for.
 func (t *turn) pass(data json.RawMessage) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	line := raw(notification{"2.0", "session/update", updateParams{t.Session, data, &logMeta{time.Now().UnixMilli()}}})
+	line := acp.Raw(acp.Notification{JSONRPC: "2.0", Method: "session/update", Params: acp.UpdateParams{SessionID: t.Session, Update: data, Meta: &acp.LogMeta{At: time.Now().UnixMilli()}}})
 	_, _ = t.log.Write(append(line, '\n'))
 }
 
@@ -229,7 +233,7 @@ func (t *turn) start(cmd *exec.Cmd) error {
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("could not run %s in %s: %w", cmd.Args[0], t.Cwd, err)
 	}
-	return recordProcess(t.files.agent, cmd.Process.Pid)
+	return proc.Record(t.files.agent, cmd.Process.Pid)
 }
 
 // watchStop asks for a stop with ask once someone wants one, and kills the agent
@@ -239,16 +243,16 @@ func (t *turn) watchStop(cmd *exec.Cmd, ask func()) func() {
 	ended, done := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)
-		look := time.NewTicker(familyEvery)
+		look := time.NewTicker(proc.FamilyEvery)
 		defer look.Stop()
 		for waiting := true; waiting; {
 			select {
 			case <-ended:
 				return
 			case <-look.C:
-				t.family.look(cmd.Process.Pid)
+				t.family.Look(cmd.Process.Pid)
 			case <-t.stop:
-				t.family.look(cmd.Process.Pid)
+				t.family.Look(cmd.Process.Pid)
 				waiting = false
 			}
 		}
@@ -293,7 +297,7 @@ func (t *turn) stream(cmd *exec.Cmd, stop syscall.Signal, read func(line []byte)
 	lines.flush()
 	exit := exitStatus(cmd, err)
 	if exit != "" || t.stopped() {
-		t.family.kill()
+		t.family.Kill()
 	}
 	return exit
 }
@@ -338,7 +342,7 @@ func (w *lineWriter) flush() {
 }
 
 // runOnFinish runs the user's on_finish command.
-func runOnFinish(c *config, w *worker, r result) error {
+func runOnFinish(c *config.Config, w *worker, r result) error {
 	if c.OnFinish == "" {
 		return nil
 	}

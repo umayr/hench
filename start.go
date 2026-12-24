@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/umayr/hench/internal/config"
+	"github.com/umayr/hench/internal/disk"
 )
 
 type startCmd struct {
@@ -20,7 +23,7 @@ type startCmd struct {
 	NoPane   bool   `help:"Open no pane."`
 }
 
-func (s startCmd) Run(c *config) error {
+func (s startCmd) Run(c *config.Config) error {
 	w, err := s.worker(c)
 	if err != nil {
 		return err
@@ -39,13 +42,13 @@ func (s startCmd) Run(c *config) error {
 }
 
 // worker is the one the flags and settings describe, with nothing of it on disk yet.
-func (s startCmd) worker(c *config) (*worker, error) {
-	w, err := newWorker(s.Name)
+func (s startCmd) worker(c *config.Config) (*worker, error) {
+	w, err := New(s.Name)
 	if err != nil {
 		return nil, err
 	}
 	w.Agent = cmp.Or(s.Agent, c.Agent)
-	if w.Cwd, err = filepath.Abs(expandHome(s.Cwd)); err != nil {
+	if w.Cwd, err = filepath.Abs(disk.ExpandHome(s.Cwd)); err != nil {
 		return nil, err
 	}
 	if info, err := os.Stat(w.Cwd); err != nil || !info.IsDir() {
@@ -58,14 +61,14 @@ func (s startCmd) worker(c *config) (*worker, error) {
 	if s.Light != nil {
 		w.Light = *s.Light
 	}
-	if err := prepareWorker(c, w); err != nil {
+	if err := Prepare(c, w); err != nil {
 		return nil, err
 	}
 	if err := setLimit(w, s.Limit); err != nil {
 		return nil, err
 	}
 	if s.Schema != "" {
-		if err := readJSON(s.Schema, &w.Schema); err != nil {
+		if err := disk.ReadJSON(s.Schema, &w.Schema); err != nil {
 			return nil, err
 		}
 		if err := checkSchema(w.Schema); err != nil {
@@ -87,14 +90,14 @@ func setLimit(w *worker, limit string) error {
 }
 
 // begin launches the worker's turn, opens its pane and says what was started.
-func begin(w *worker, c *config, noPane bool) error {
+func begin(w *worker, c *config.Config, noPane bool) error {
 	if err := w.launch(); err != nil {
 		return err
 	}
 	pane := ""
 	if !noPane {
 		var err error
-		if pane, err = c.openPane(w); err != nil {
+		if pane, err = openPane(c, w); err != nil {
 			fmt.Fprintf(os.Stderr, "hench: could not open a pane, but %s is running: %v\n", w.Name, err)
 		}
 	}
@@ -109,8 +112,8 @@ type resumeCmd struct {
 	NoPane bool   `help:"Open no pane."`
 }
 
-func (r resumeCmd) Run(c *config) error {
-	w, err := loadWorker(r.Name)
+func (r resumeCmd) Run(c *config.Config) error {
+	w, err := Load(r.Name)
 	if err != nil {
 		return err
 	}
@@ -124,7 +127,7 @@ func (r resumeCmd) Run(c *config) error {
 		w.Effort = r.Effort
 	}
 	if r.Model != "" || r.Effort != "" {
-		if err := prepareWorker(c, w); err != nil {
+		if err := Prepare(c, w); err != nil {
 			return err
 		}
 	}

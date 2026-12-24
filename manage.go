@@ -1,17 +1,21 @@
 package main
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/umayr/hench/internal/config"
+)
 
 type attachCmd struct {
 	Name string `arg:""`
 }
 
-func (a attachCmd) Run(c *config) error {
-	w, err := loadWorker(a.Name)
+func (a attachCmd) Run(c *config.Config) error {
+	w, err := Load(a.Name)
 	if err != nil {
 		return err
 	}
-	return view(w, 1, w.Turn, c)
+	return Show(w, 1, w.Turn, c)
 }
 
 type stopCmd struct {
@@ -19,7 +23,7 @@ type stopCmd struct {
 }
 
 func (s stopCmd) Run() error {
-	w, err := loadWorker(s.Name)
+	w, err := Load(s.Name)
 	if err != nil {
 		return err
 	}
@@ -40,10 +44,10 @@ type rmCmd struct {
 	Ignored      bool     `help:"Delete files that git ignores in that folder too, such as installed packages."`
 }
 
-func (c rmCmd) Run(settings *config) error {
+func (c rmCmd) Run(settings *config.Config) error {
 	var all []*worker
 	for _, name := range c.Names {
-		w, err := loadWorker(name)
+		w, err := Load(name)
 		if err != nil {
 			return err
 		}
@@ -70,4 +74,4 @@ func (c rmCmd) Run(settings *config) error {
 
 type browseCmd struct{}
 
-func (browseCmd) Run(c *config) error { return browse(c) }
+func (browseCmd) Run(c *config.Config) error { return browse(c) }

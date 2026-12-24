@@ -12,11 +12,14 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/umayr/hench/internal/acp"
+	"github.com/umayr/hench/internal/config"
 )
 
 // acpAgent runs any agent that speaks the Agent Client Protocol on its input and
 // output: version 2, which says when background work is still going, or version 1.
-type acpAgent struct{ agentConfig }
+type acpAgent struct{ config.Agent }
 
 // How long a session must stay idle, with no background work, to be over. The agent
 // is briefly idle between a background command's end and being woken up by it.
@@ -36,7 +39,7 @@ func (a acpAgent) prepare(w *worker) error {
 // acpClient is one connection to an agent.
 type acpClient struct {
 	*turn
-	config  agentConfig
+	config  config.Agent
 	in      io.WriteCloser
 	version int
 
@@ -46,11 +49,11 @@ type acpClient struct {
 	// An older session's history is being replayed, which isn't part of this turn.
 	replaying bool
 	idle      bool
-	failure   *rpcError
-	pending   []background
+	failure   *acp.RPCError
+	pending   []acp.Background
 	since     time.Time // When it went idle with work left in the background.
 	last      transcript
-	usage     usage
+	usage     acp.Usage
 	denied    []string
 	message   int // For version 1, whose messages have no ids.
 	speaking  bool
@@ -64,14 +67,14 @@ type rpcMessage struct {
 	Method  string          `json:"method,omitempty"`
 	Params  json.RawMessage `json:"params,omitempty"`
 	Result  json.RawMessage `json:"result,omitempty"`
-	Error   *rpcError       `json:"error,omitempty"`
+	Error   *acp.RPCError   `json:"error,omitempty"`
 }
 
 var errGone = errors.New("the agent ended")
 
 func (a acpAgent) run(t *turn) result {
 	c := &acpClient{
-		turn: t, config: a.agentConfig, waiting: map[int]chan rpcMessage{},
+		turn: t, config: a.Agent, waiting: map[int]chan rpcMessage{},
 		changed: make(chan struct{}, 1), gone: make(chan struct{}),
 	}
 	cmd := exec.Command("/bin/sh", "-c", "exec "+a.ACP)
@@ -108,11 +111,11 @@ func (a acpAgent) run(t *turn) result {
 	}
 	ended()
 	if err != nil {
-		t.family.kill()
+		t.family.Kill()
 	}
 
 	r := result{OK: err == nil, Report: c.last.lastMessage(), Denied: c.denied}
-	if c.usage != (usage{}) {
+	if c.usage != (acp.Usage{}) {
 		r.Usage = &c.usage
 	}
 	if errors.Is(err, errGone) {
@@ -214,7 +217,7 @@ func (c *acpClient) converse() error {
 		return errors.New("stopped")
 	}
 
-	prompt := map[string]any{"sessionId": c.Session, "prompt": []block{{"text", withSchema(string(brief), c.Schema)}}}
+	prompt := map[string]any{"sessionId": c.Session, "prompt": []acp.Block{{Type: "text", Text: withSchema(string(brief), c.Schema)}}}
 	if c.version == 1 {
 		return c.promptV1(prompt)
 	}
@@ -241,19 +244,19 @@ func (c *acpClient) setOption(id string, value any) error {
 // promptV1 sends the brief in version 1, whose answer comes when the turn is over.
 func (c *acpClient) promptV1(prompt any) error {
 	var answer struct {
-		StopReason string    `json:"stopReason"`
-		Usage      *acpUsage `json:"usage"`
+		StopReason string           `json:"stopReason"`
+		Usage      *acp.PromptUsage `json:"usage"`
 	}
 	if err := c.call("session/prompt", prompt, &answer); err != nil {
 		return err
 	}
 	c.count(answer.Usage)
-	c.emit(stateUpdate("idle", answer.StopReason, nil))
+	c.emit(acp.StateUpdate("idle", answer.StopReason, nil))
 	c.complain("this agent speaks ACP version 1, which can't tell whether a command it left in the background is still running")
 	return stopError(answer.StopReason, nil)
 }
 
-func stopError(reason string, failure *rpcError) error {
+func stopError(reason string, failure *acp.RPCError) error {
 	switch {
 	case failure != nil:
 		return errors.New(failure.Message)
@@ -268,7 +271,7 @@ func stopError(reason string, failure *rpcError) error {
 func (c *acpClient) untilOver() error {
 	limit := acpBackground
 	if c.config.Background != "" {
-		limit, _ = parseDuration(c.config.Background) // Checked with the settings.
+		limit, _ = config.ParseDuration(c.config.Background) // Checked with the settings.
 	}
 	var quiet, tooLong <-chan time.Time
 	for {
@@ -308,11 +311,11 @@ func (c *acpClient) send(message rpcMessage) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	// A failed write means the agent is gone, which c.gone reports.
-	_, _ = c.in.Write(append(raw(message), '\n'))
+	_, _ = c.in.Write(append(acp.Raw(message), '\n'))
 }
 
 func (c *acpClient) notify(method string, params any) {
-	c.send(rpcMessage{Method: method, Params: raw(params)})
+	c.send(rpcMessage{Method: method, Params: acp.Raw(params)})
 }
 
 func (c *acpClient) call(method string, params, answer any) error {
@@ -322,7 +325,7 @@ func (c *acpClient) call(method string, params, answer any) error {
 	id := c.next
 	c.waiting[id] = reply
 	c.mu.Unlock()
-	c.send(rpcMessage{ID: json.RawMessage(strconv.Itoa(id)), Method: method, Params: raw(params)})
+	c.send(rpcMessage{ID: json.RawMessage(strconv.Itoa(id)), Method: method, Params: acp.Raw(params)})
 	select {
 	case <-c.gone:
 		return errGone
@@ -349,7 +352,7 @@ func (c *acpClient) receive(line []byte) {
 		// Not answered here: the agent may be waiting for hench to read on.
 		go c.permission(message)
 	case message.Method != "" && message.ID != nil:
-		go c.send(rpcMessage{ID: message.ID, Error: &rpcError{-32601, "hench doesn't do " + message.Method}})
+		go c.send(rpcMessage{ID: message.ID, Error: &acp.RPCError{Code: -32601, Message: "hench doesn't do " + message.Method}})
 	case message.Method == "":
 		id, _ := strconv.Atoi(string(message.ID))
 		c.mu.Lock()
@@ -365,8 +368,8 @@ func (c *acpClient) receive(line []byte) {
 // permission answers for the user, who isn't there: no, unless the settings say so.
 func (c *acpClient) permission(message rpcMessage) {
 	var ask struct {
-		Title   string `json:"title"`
-		Call    update `json:"toolCall"` // What version 1 has instead.
+		Title   string     `json:"title"`
+		Call    acp.Update `json:"toolCall"` // What version 1 has instead.
 		Options []struct {
 			ID   string `json:"optionId"`
 			Kind string `json:"kind"`
@@ -391,15 +394,15 @@ func (c *acpClient) permission(message rpcMessage) {
 			outcome = map[string]any{"outcome": "selected", "optionId": option.ID}
 		}
 	}
-	c.send(rpcMessage{ID: message.ID, Result: raw(map[string]any{"outcome": outcome})})
+	c.send(rpcMessage{ID: message.ID, Result: acp.Raw(map[string]any{"outcome": outcome})})
 }
 
 func (c *acpClient) update(params json.RawMessage) {
-	var p updateParams
+	var p acp.UpdateParams
 	if json.Unmarshal(params, &p) != nil {
 		return
 	}
-	var u update
+	var u acp.Update
 	_ = json.Unmarshal(p.Update, &u)
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -435,20 +438,20 @@ func (c *acpClient) update(params json.RawMessage) {
 	}
 }
 
-func (c *acpClient) count(u *acpUsage) {
+func (c *acpClient) count(u *acp.PromptUsage) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.countLocked(u)
 }
 
-func (c *acpClient) countLocked(u *acpUsage) {
+func (c *acpClient) countLocked(u *acp.PromptUsage) {
 	if u != nil {
-		c.usage.add(u.Input+u.Read+u.Write, u.Read, u.Output)
+		c.usage.Add(u.Input+u.Read+u.Write, u.Read, u.Output)
 	}
 }
 
 // modern makes a version 1 update look like version 2, so that logs have one form.
-func (c *acpClient) modern(u update, data json.RawMessage) json.RawMessage {
+func (c *acpClient) modern(u acp.Update, data json.RawMessage) json.RawMessage {
 	var fields map[string]any
 	if json.Unmarshal(data, &fields) != nil {
 		return data
@@ -468,5 +471,5 @@ func (c *acpClient) modern(u update, data json.RawMessage) json.RawMessage {
 	default:
 		return data
 	}
-	return raw(fields)
+	return acp.Raw(fields)
 }

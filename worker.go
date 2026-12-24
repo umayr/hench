@@ -9,6 +9,10 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+
+	"github.com/umayr/hench/internal/config"
+	"github.com/umayr/hench/internal/disk"
+	"github.com/umayr/hench/internal/proc"
 )
 
 // worker is one agent session and the folder that holds everything about it. Each
@@ -39,8 +43,8 @@ type turnFiles struct{ brief, log, raw, errors, run, agent, family, result strin
 func (w *worker) files(turn int) turnFiles {
 	file := func(format string) string { return filepath.Join(w.dir, fmt.Sprintf(format, turn)) }
 	return turnFiles{
-		file("brief-%d.md"), file("log-%d.jsonl"), file("raw-%d.jsonl"), file("errors-%d.txt"),
-		file("run-%d"), file("agent-%d"), file("family-%d"), file("result-%d.json"),
+		brief: file("brief-%d.md"), log: file("log-%d.jsonl"), raw: file("raw-%d.jsonl"), errors: file("errors-%d.txt"),
+		run: file("run-%d"), agent: file("agent-%d"), family: file("family-%d"), result: file("result-%d.json"),
 	}
 }
 
@@ -50,7 +54,7 @@ func (w *worker) status(turn int) (result, error) {
 	files := w.files(turn)
 	read := func() (result, bool, error) {
 		var r result
-		err := readJSON(files.result, &r)
+		err := disk.ReadJSON(files.result, &r)
 		if errors.Is(err, fs.ErrNotExist) {
 			return r, false, nil
 		}
@@ -59,10 +63,10 @@ func (w *worker) status(turn int) (result, error) {
 	if r, ended, err := read(); ended || err != nil {
 		return r, err
 	}
-	running := result{State: stateRunning, Reason: "still running", Denied: []string{}}
+	running := result{State: Running, Reason: "still running", Denied: []string{}}
 	// Asked first: a process that's recorded during what follows isn't lost.
 	_, unrecorded := os.Stat(files.run)
-	if recordedProcess(files.run) != 0 {
+	if proc.Recorded(files.run) != 0 {
 		return running, nil
 	}
 	// It may have ended just now, or be starting.
@@ -74,11 +78,11 @@ func (w *worker) status(turn int) (result, error) {
 			return running, nil
 		}
 	}
-	if recordedProcess(files.agent) != 0 {
-		return result{State: stateLost, Reason: "hench's own process was killed, but the agent still runs; end it with: hench stop " + w.Name, Denied: []string{}}, nil
+	if proc.Recorded(files.agent) != 0 {
+		return result{State: Lost, Reason: "hench's own process was killed, but the agent still runs; end it with: hench stop " + w.Name, Denied: []string{}}, nil
 	}
-	r := result{State: stateLost, Reason: "ended without a result", Denied: []string{}}
-	if left := loadFamily(files.family); left.alive() {
+	r := result{State: Lost, Reason: "ended without a result", Denied: []string{}}
+	if left := proc.LoadFamily(files.family); left.Alive() {
 		r.Reason += ", but a command it started still runs; end it with: hench stop " + w.Name
 	}
 	return r, nil
@@ -87,7 +91,7 @@ func (w *worker) status(turn int) (result, error) {
 // alive says whether the current turn or its agent still runs.
 func (w *worker) alive() (bool, error) {
 	r, err := w.status(w.Turn)
-	return r.State == stateRunning || recordedProcess(w.files(w.Turn).agent) != 0, err
+	return r.State == Running || proc.Recorded(w.files(w.Turn).agent) != 0, err
 }
 
 // busy says whether anything of the current turn still runs. What an agent left on
@@ -97,19 +101,19 @@ func (w *worker) busy() (bool, error) {
 		return alive, err
 	}
 	r, err := w.status(w.Turn)
-	left := loadFamily(w.files(w.Turn).family)
-	return r.State == stateLost && left.alive(), err
+	left := proc.LoadFamily(w.files(w.Turn).family)
+	return r.State == Lost && left.Alive(), err
 }
 
 // interrupt asks the process that runs the turn to stop, which lets the agent end
 // its own commands. When that process is gone, it asks the agent itself.
 func (w *worker) interrupt() (result, error) {
 	files := w.files(w.Turn)
-	left := loadFamily(files.family)
+	left := proc.LoadFamily(files.family)
 	if alive, err := w.alive(); err != nil {
 		return result{}, err
 	} else if !alive {
-		left.kill()
+		left.Kill()
 		return w.status(w.Turn)
 	}
 	for _, try := range []struct {
@@ -120,9 +124,9 @@ func (w *worker) interrupt() (result, error) {
 		{syscall.SIGTERM, agentPatience + 5*time.Second},
 		{syscall.SIGKILL, 5 * time.Second},
 	} {
-		run, agent := recordedProcess(files.run), recordedProcess(files.agent)
+		run, agent := proc.Recorded(files.run), proc.Recorded(files.agent)
 		if agent != 0 {
-			left.look(agent)
+			left.Look(agent)
 		}
 		if run != 0 {
 			_ = syscall.Kill(run, try.signal)
@@ -136,7 +140,7 @@ func (w *worker) interrupt() (result, error) {
 				return result{}, err
 			}
 			if !alive {
-				left.kill()
+				left.Kill()
 				return w.status(w.Turn)
 			}
 			if time.Now().After(deadline) {
@@ -149,7 +153,7 @@ func (w *worker) interrupt() (result, error) {
 
 // setLimit is how long each turn from now on may take. 0 is no limit.
 func (w *worker) setLimit(limit string) error {
-	allowed, err := parseDuration(limit)
+	allowed, err := config.ParseDuration(limit)
 	if err != nil {
 		return err
 	}

@@ -13,10 +13,14 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/umayr/hench/internal/acp"
+	"github.com/umayr/hench/internal/config"
+	"github.com/umayr/hench/internal/disk"
 )
 
 // claudeAgent runs Claude Code as `claude -p`, in its auto permission mode.
-type claudeAgent struct{ agentConfig }
+type claudeAgent struct{ config.Agent }
 
 func (c claudeAgent) prepare(w *worker) error {
 	if w.Model == "" {
@@ -79,10 +83,10 @@ func claudeLight() ([]string, error) {
 		Permissions json.RawMessage `json:"permissions,omitempty"`
 		Sandbox     json.RawMessage `json:"sandbox,omitempty"`
 	}
-	if err := readJSON(filepath.Join(claudeHome(), "settings.json"), &settings); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := disk.ReadJSON(filepath.Join(claudeHome(), "settings.json"), &settings); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
-	args := []string{"--setting-sources", "project,local", "--strict-mcp-config", "--settings", string(raw(settings))}
+	args := []string{"--setting-sources", "project,local", "--strict-mcp-config", "--settings", string(acp.Raw(settings))}
 	return args, nil
 }
 
@@ -90,7 +94,7 @@ func claudeLight() ([]string, error) {
 // light worker doesn't read. They may hold secrets, so they go in no argument or file.
 func claudeEnv() ([]string, error) {
 	var settings struct{ Env map[string]string }
-	if err := readJSON(filepath.Join(claudeHome(), "settings.json"), &settings); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := disk.ReadJSON(filepath.Join(claudeHome(), "settings.json"), &settings); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
 	env := os.Environ()
@@ -130,7 +134,7 @@ func claudeHome() string {
 	if home := os.Getenv("CLAUDE_CONFIG_DIR"); home != "" {
 		return home
 	}
-	return expandHome("~/.claude")
+	return disk.ExpandHome("~/.claude")
 }
 
 // agentsFiles lists the AGENTS.md files for a folder, from the top of its repository
@@ -167,7 +171,7 @@ func (c claudeAgent) run(t *turn) result {
 		t.complain("%v", err)
 		return result{Reason: err.Error()}
 	}
-	cmd := exec.Command(c.program("claude"), args...)
+	cmd := exec.Command(c.Program("claude"), args...)
 	if t.Light {
 		if cmd.Env, err = claudeEnv(); err != nil {
 			t.complain("%v", err)
@@ -180,10 +184,10 @@ func (c claudeAgent) run(t *turn) result {
 
 // claudeReader turns Claude's stream-json into ACP updates.
 type claudeReader struct {
-	emit    func(update)
+	emit    func(acp.Update)
 	results []claudeResult
 	// The background commands still running, by the id Claude gives them.
-	background []background
+	background []acp.Background
 	idle       bool
 	messages   int
 }
@@ -271,7 +275,7 @@ func (c *claudeReader) state(stopReason string) {
 	if c.idle {
 		state = "idle"
 	}
-	c.emit(stateUpdate(state, stopReason, c.background))
+	c.emit(acp.StateUpdate(state, stopReason, c.background))
 }
 
 func (c *claudeReader) assistant(parts []claudePart) {
@@ -280,17 +284,17 @@ func (c *claudeReader) assistant(parts []claudePart) {
 		id := "message-" + strconv.Itoa(c.messages)
 		switch {
 		case part.Type == "text":
-			c.emit(messageChunk(id, part.Text))
+			c.emit(acp.MessageChunk(id, part.Text))
 		case part.Type == "thinking" && part.Thinking != "":
-			u := messageChunk(id, part.Thinking)
+			u := acp.MessageChunk(id, part.Thinking)
 			u.Kind = "agent_thought_chunk"
 			c.emit(u)
 		case part.Type == "tool_use":
 			var input map[string]any
 			_ = json.Unmarshal(part.Input, &input)
-			c.emit(update{
-				Kind: "tool_call_update", ToolCallID: part.ID, Name: part.Name, Title: toolTitle(part.Name, input),
-				ToolKind: toolKind(part.Name), Status: "in_progress", RawInput: part.Input,
+			c.emit(acp.Update{
+				Kind: "tool_call_update", ToolCallID: part.ID, Name: part.Name, Title: acp.ToolTitle(part.Name, input),
+				ToolKind: acp.ToolKind(part.Name), Status: "in_progress", RawInput: part.Input,
 			})
 		}
 	}
@@ -302,7 +306,7 @@ func (c *claudeReader) toolResults(parts []claudePart, extra json.RawMessage) {
 			continue
 		}
 		text := errorTags.ReplaceAllString(claudeText(part.Content), "")
-		u := update{Kind: "tool_call_update", ToolCallID: part.ToolUseID, Status: "completed", Content: textContent(text)}
+		u := acp.Update{Kind: "tool_call_update", ToolCallID: part.ToolUseID, Status: "completed", Content: acp.TextContent(text)}
 		if part.IsError {
 			u.Status = "failed"
 		}
@@ -312,12 +316,12 @@ func (c *claudeReader) toolResults(parts []claudePart, extra json.RawMessage) {
 		_ = json.Unmarshal(extra, &more)
 		if id := more.BackgroundTaskID; id != "" {
 			// The call is over, but its command runs on as a terminal of its own.
-			u.Content = raw([]toolContent{
-				{Type: "content", Content: &block{"text", text}},
+			u.Content = acp.Raw([]acp.ToolContent{
+				{Type: "content", Content: &acp.Block{Type: "text", Text: text}},
 				{Type: "terminal", TerminalID: id},
 			})
-			c.background = append(c.background, background{Type: "terminal", TerminalID: id})
-			c.emit(update{Kind: "terminal_update", TerminalID: id})
+			c.background = append(c.background, acp.Background{Type: "terminal", TerminalID: id})
+			c.emit(acp.Update{Kind: "terminal_update", TerminalID: id})
 			c.state("")
 		}
 		c.emit(u)
@@ -330,7 +334,7 @@ var (
 )
 
 func (c *claudeReader) taskEnded(event claudeEvent) {
-	left := []background{}
+	left := []acp.Background{}
 	for _, work := range c.background {
 		if work.TerminalID != event.TaskID {
 			left = append(left, work)
@@ -340,7 +344,7 @@ func (c *claudeReader) taskEnded(event claudeEvent) {
 		return // Not one that outlived its call.
 	}
 	c.background = left
-	exit := &termExit{}
+	exit := &acp.TermExit{}
 	if found := exitCode.FindStringSubmatch(event.Summary); found != nil {
 		code, _ := strconv.Atoi(found[1])
 		exit.ExitCode = &code
@@ -350,7 +354,7 @@ func (c *claudeReader) taskEnded(event claudeEvent) {
 	} else if event.Status != "completed" {
 		exit.Signal = "SIGTERM"
 	}
-	c.emit(update{Kind: "terminal_update", TerminalID: event.TaskID, ExitStatus: exit})
+	c.emit(acp.Update{Kind: "terminal_update", TerminalID: event.TaskID, ExitStatus: exit})
 	c.state("")
 }
 
@@ -389,10 +393,10 @@ func (c *claudeReader) outcome(exit string, schema bool) result {
 		}
 		return r
 	}
-	r.Usage = &usage{}
+	r.Usage = &acp.Usage{}
 	for _, each := range c.results {
 		u := each.Usage
-		r.Usage.add(u.Input+u.Read+u.Write, u.Read, u.Output)
+		r.Usage.Add(u.Input+u.Read+u.Write, u.Read, u.Output)
 		for _, denial := range each.Denials {
 			r.Denied = append(r.Denied, denial.Tool)
 		}

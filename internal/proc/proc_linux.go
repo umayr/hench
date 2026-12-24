@@ -1,4 +1,4 @@
-package main
+package proc
 
 import (
 	"fmt"
@@ -20,11 +20,11 @@ func readProcess(pid int) (process, bool) {
 	}
 	parent, _ := strconv.Atoi(fields[1])
 	started, _ := strconv.ParseInt(fields[19], 10, 64)
-	return process{pid, parent, started}, true
+	return process{pid: pid, parent: parent, started: started}, true
 }
 
-// startTime is when a process started, or 0 when there is none.
-func startTime(pid int) int64 {
+// StartTime is when a process started, or 0 when there is none.
+func StartTime(pid int) int64 {
 	p, _ := readProcess(pid)
 	return p.started
 }

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"iter"
 	"strings"
+
+	"github.com/umayr/hench/internal/acp"
 )
 
 // transcript collects the messages and tool calls of a turn from its ACP updates.
@@ -93,31 +95,31 @@ type item struct {
 type terminal struct {
 	command    string
 	output     string
-	exit       *termExit
+	exit       *acp.TermExit
 	background bool
 }
 
 // addLine reads a line of the log.
 func (t *transcript) addLine(line []byte) {
-	var n notification
+	var n acp.Notification
 	if json.Unmarshal(line, &n) == nil {
 		t.add(n.Params.Update)
 	}
 }
 
 func (t *transcript) add(data json.RawMessage) {
-	var u update
+	var u acp.Update
 	if json.Unmarshal(data, &u) != nil {
 		return
 	}
 	switch u.Kind {
 	case "agent_message_chunk":
-		var b block
+		var b acp.Block
 		if json.Unmarshal(u.Content, &b) == nil {
 			t.say(u.MessageID, b.Text, false)
 		}
 	case "agent_message":
-		var blocks []block
+		var blocks []acp.Block
 		_ = json.Unmarshal(u.Content, &blocks)
 		var text strings.Builder
 		for _, b := range blocks {
@@ -127,7 +129,7 @@ func (t *transcript) add(data json.RawMessage) {
 	case "tool_call_update":
 		t.call(u)
 	case "tool_call_content_chunk":
-		var c toolContent
+		var c acp.ToolContent
 		if call := t.calls[u.ToolCallID]; call != nil && json.Unmarshal(u.Content, &c) == nil {
 			t.fill(call, c)
 		}
@@ -137,13 +139,13 @@ func (t *transcript) add(data json.RawMessage) {
 			term.command = u.Command
 		}
 		if u.Output != nil {
-			term.output = decodeOutput(u.Output.Data)
+			term.output = acp.DecodeOutput(u.Output.Data)
 		}
 		if u.ExitStatus != nil {
 			term.exit = u.ExitStatus
 		}
 	case "terminal_output_chunk":
-		t.terminal(u.TerminalID).output += decodeOutput(u.Data)
+		t.terminal(u.TerminalID).output += acp.DecodeOutput(u.Data)
 	case "notice":
 		t.note(strings.Trim(u.Title+": "+u.Description, ": "))
 		t.step.notice = true
@@ -204,7 +206,7 @@ func (t *transcript) terminal(id string) *terminal {
 	return t.terminals[id]
 }
 
-func (t *transcript) call(u update) {
+func (t *transcript) call(u acp.Update) {
 	call := t.calls[u.ToolCallID]
 	defer func() { t.latest = call }()
 	if call == nil {
@@ -237,7 +239,7 @@ func (t *transcript) call(u update) {
 			call.input = input
 		}
 	}
-	var contents []toolContent
+	var contents []acp.ToolContent
 	if u.Content != nil && json.Unmarshal(u.Content, &contents) == nil {
 		call.output, call.answered = "", false
 		for _, c := range contents {
@@ -252,7 +254,7 @@ func (t *transcript) call(u update) {
 	}
 }
 
-func (t *transcript) fill(call *item, c toolContent) {
+func (t *transcript) fill(call *item, c acp.ToolContent) {
 	switch {
 	case c.Content != nil:
 		text := c.Content.Text

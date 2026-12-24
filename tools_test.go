@@ -11,6 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/umayr/hench/internal/acp"
+	"github.com/umayr/hench/internal/config"
+	"github.com/umayr/hench/internal/disk"
+
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -76,7 +80,7 @@ func TestGitProgramIsTheUsersOrTheFirstThatIsInstalled(t *testing.T) {
 	w := &worker{Name: "x", Cwd: cwd}
 	open := func(git string) (string, tea.Msg) {
 		_ = os.Remove(seen)
-		msg := perform(t, openGit(toolsConfig{Git: git}, w))
+		msg := perform(t, openGit(config.Tools{Git: git}, w))
 		ran, _ := os.ReadFile(seen)
 		return strings.TrimSpace(string(ran)), msg
 	}
@@ -113,7 +117,7 @@ func TestCopyUsesPbcopyButNotOverSSH(t *testing.T) {
 	t.Setenv("SSH_CONNECTION", "here")
 	both := copyCmd("a")().(tea.BatchMsg)
 	equal(t, both[1](), tea.Msg(noteMsg("Asked the terminal to copy its last message.")))
-	equal(t, isFile(bin+"/copied"), false)
+	equal(t, disk.IsFile(bin+"/copied"), false)
 }
 
 func TestEveryLineOfATranscriptCanBeSearched(t *testing.T) {
@@ -121,7 +125,7 @@ func TestEveryLineOfATranscriptCanBeSearched(t *testing.T) {
 	turn.tell("Brief", "# Fix it\n\n- the `port`")
 	claudeEvents(turn, text("Looking **here**."), bash("1", "ls\npwd"), answered("1", "one\ttwo\n\x1b[31mthree"),
 		use("2", "Edit", object{"file_path": "/w/app/a.go", "old_string": "old", "new_string": "new"}), text("Done."))
-	w := &worker{Name: "x", Cwd: "/w/app", dir: filepath.Join(stateRoot(), "x")}
+	w := &worker{Name: "x", Cwd: "/w/app", dir: filepath.Join(Root(), "x")}
 	var lines []string
 	eachLine(turn, w, func(h hit) { lines = append(lines, h.line("")) })
 	same(t, lines,
@@ -131,9 +135,9 @@ func TestEveryLineOfATranscriptCanBeSearched(t *testing.T) {
 		"x:1:1\tEdit a.go\n", "x:1:1\told\n", "x:1:1\tnew\n", "x:1:1\t(still running)\n",
 		"x:2:-1\tDone.\n")
 	for _, name := range []string{"", "x"} {
-		h, ok := parseHit(hit{".history/x.12", 3, -1, "a: b"}.line(name))
+		h, ok := parseHit(hit{dir: ".history/x.12", item: 3, call: -1, text: "a: b"}.line(name))
 		equal(t, ok, true)
-		equal(t, h, hit{".history/x.12", 3, -1, "a: b"})
+		equal(t, h, hit{dir: ".history/x.12", item: 3, call: -1, text: "a: b"})
 	}
 	for _, wrong := range []string{"", "text", "x:y:z\ttext", "x:-1:0\ttext"} {
 		_, ok := parseHit(wrong)
@@ -175,10 +179,10 @@ func TestSearchOpensAndMarksTheLine(t *testing.T) {
 func TestSearchProgramPicksTheLine(t *testing.T) {
 	bin := onlyThese(t)
 	turn := turnOf(text("Hello."), bash("1", "ls"), answered("1", "needle"))
-	w := &worker{Name: "x", Cwd: "/", dir: filepath.Join(stateRoot(), "x")}
+	w := &worker{Name: "x", Cwd: "/", dir: filepath.Join(Root(), "x")}
 	program(t, bin, "finder", `grep "$1"`)
-	search := func(command string) tea.Msg { return perform(t, search(toolsConfig{Search: command}, w, turn)) }
-	equal(t, search("finder needle"), tea.Msg(pickedMsg{hit{"x", 0, 0, "needle"}}))
+	search := func(command string) tea.Msg { return perform(t, search(config.Tools{Search: command}, w, turn)) }
+	equal(t, search("finder needle"), tea.Msg(pickedMsg{hit: hit{dir: "x", item: 0, call: 0, text: "needle"}}))
 	equal(t, search("finder nothing"), tea.Msg(noteMsg("")))
 	equal(t, search("exit 130"), tea.Msg(noteMsg("")))
 	equal(t, search("exit 2"), tea.Msg(noteMsg("exit status 2")))
@@ -192,12 +196,12 @@ func TestDefaultSearchWorksWithFzf(t *testing.T) {
 	}
 	t.Setenv("FZF_DEFAULT_OPTS", "--multi --height 40% --preview 'cat {}'")
 	turn := turnOf(text("Hello."), bash("1", "ls"), answered("1", "a needle\nx:1"))
-	w := &worker{Name: "x", Cwd: "/", dir: filepath.Join(stateRoot(), "x")}
-	command := defaultConfig().Tools.Search
-	equal(t, perform(t, search(toolsConfig{Search: command + " --filter needle"}, w, turn)), tea.Msg(pickedMsg{hit{"x", 0, 0, "a needle"}}))
+	w := &worker{Name: "x", Cwd: "/", dir: filepath.Join(Root(), "x")}
+	command := config.Default().Tools.Search
+	equal(t, perform(t, search(config.Tools{Search: command + " --filter needle"}, w, turn)), tea.Msg(pickedMsg{hit: hit{dir: "x", item: 0, call: 0, text: "a needle"}}))
 	// The ids aren't searched, and letters apart don't match.
-	equal(t, perform(t, search(toolsConfig{Search: command + " --filter x:0"}, w, turn)), tea.Msg(noteMsg("")))
-	equal(t, perform(t, search(toolsConfig{Search: command + " --filter ndl"}, w, turn)), tea.Msg(noteMsg("")))
+	equal(t, perform(t, search(config.Tools{Search: command + " --filter x:0"}, w, turn)), tea.Msg(noteMsg("")))
+	equal(t, perform(t, search(config.Tools{Search: command + " --filter ndl"}, w, turn)), tea.Msg(noteMsg("")))
 }
 
 func TestSearchOfAllWorkersOpensTheOneWithTheLine(t *testing.T) {
@@ -211,7 +215,7 @@ func TestSearchOfAllWorkersOpensTheOneWithTheLine(t *testing.T) {
 	matches(t, string(lines), `(?m)^\.history/docs\.1:0:-1\tdocs\tb$`)
 	b.Update(msg)
 	equal(t, b.chosen.worker.Name, "apps")
-	equal(t, *b.found, hit{"apps", 0, -1, "Check the apps"})
+	equal(t, *b.found, hit{dir: "apps", item: 0, call: -1, text: "Check the apps"})
 }
 
 func TestBriefIsAtTheTopAndOpens(t *testing.T) {
@@ -247,11 +251,11 @@ func TestReplyStartsTheNextTurn(t *testing.T) {
 	r := rigHere(t)
 	r.ok("part one.\n\nQUESTION: Which port?", "start", "parser")
 	r.run("", "wait", "parser")
-	w, err := loadWorker("parser")
+	w, err := Load("parser")
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := newModel(newFollower(w, 1, 1), header(w, 1), defaultConfig())
+	m := newModel(NewFollower(w, 1, 1), header(w, 1), config.Default())
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 30})
 	m.Update(pollMsg{})
 	screen := func() string { return ansi.Strip(strings.Join(m.screen.draw(0), "\n")) }
@@ -305,11 +309,11 @@ func TestListSaysWhatWorkersDo(t *testing.T) {
 	defer log.Close()
 	emit := func(old time.Duration, events ...any) {
 		at := time.Now().Add(-old).UnixMilli()
-		reader := &claudeReader{emit: func(u update) {
-			fmt.Fprintln(log, string(raw(notification{"2.0", "session/update", updateParams{Update: raw(u), Meta: &logMeta{at}}})))
+		reader := &claudeReader{emit: func(u acp.Update) {
+			fmt.Fprintln(log, string(acp.Raw(acp.Notification{JSONRPC: "2.0", Method: "session/update", Params: acp.UpdateParams{Update: acp.Raw(u), Meta: &acp.LogMeta{At: at}}})))
 		}}
 		for _, event := range events {
-			reader.read(raw(event))
+			reader.read(acp.Raw(event))
 		}
 		b.Update(refreshMsg{})
 	}
@@ -323,7 +327,7 @@ func TestListSaysWhatWorkersDo(t *testing.T) {
 	b.press("c", "h", "e", "c", "k") // Its brief is still found.
 	matches(t, shownBy(b), `1 of 5`)
 	b.press("esc")
-	_ = writeJSON(apps.files(1).result, result{OK: true, State: "finished", Report: "All good."})
+	_ = disk.WriteJSON(apps.files(1).result, result{OK: true, State: "finished", Report: "All good."})
 	b.Update(refreshMsg{})
 	matches(t, shownBy(b), `All good\.`)
 	equal(t, len(b.watches), 0)
@@ -332,11 +336,11 @@ func TestListSaysWhatWorkersDo(t *testing.T) {
 func TestListCountsTokens(t *testing.T) {
 	b := browserOf(t)
 	matches(t, shownBy(b), `^  hench\n`)
-	w := &worker{Name: "costly", Agent: "claude", Turn: 2, Cwd: "/w", dir: filepath.Join(stateRoot(), "costly")}
+	w := &worker{Name: "costly", Agent: "claude", Turn: 2, Cwd: "/w", dir: filepath.Join(Root(), "costly")}
 	_ = os.MkdirAll(w.dir, 0o700)
 	_ = w.save()
 	for n, input := range []int64{4_000_000, 5_000_000} {
-		_ = writeJSON(w.files(n+1).result, result{OK: true, State: "finished", Usage: &usage{input, input / 2, 50_000}})
+		_ = disk.WriteJSON(w.files(n+1).result, result{OK: true, State: "finished", Usage: &acp.Usage{Input: input, Cached: input / 2, Output: 50_000}})
 	}
 	long := time.Now().Add(-48 * time.Hour)
 	_ = os.Chtimes(w.files(1).result, long, long)
@@ -352,7 +356,7 @@ func TestListCountsTokens(t *testing.T) {
 
 func TestListStopsAndDeletesOnceConfirmed(t *testing.T) {
 	r := rigHere(t)
-	b := newBrowser(defaultConfig())
+	b := newBrowser(config.Default())
 	b.config.History = "30d"
 	press := func(keys ...string) (cmd tea.Cmd) {
 		for _, each := range keys {
@@ -364,7 +368,7 @@ func TestListStopsAndDeletesOnceConfirmed(t *testing.T) {
 	repo := r.repo("app")
 	r.ok("hold", "start", "parser", "--worktree", "--cwd", repo)
 	// Before its agent runs, it can't note that it was stopped.
-	until(t, "the agent", func() bool { return isFile(filepath.Join(r.dir, "agent-1")) })
+	until(t, "the agent", func() bool { return disk.IsFile(filepath.Join(r.dir, "agent-1")) })
 	refresh()
 	press("ctrl+x")
 	matches(t, shownBy(b), `Stop parser\?.*y yes`)
@@ -388,7 +392,7 @@ func TestListStopsAndDeletesOnceConfirmed(t *testing.T) {
 	press("ctrl+x")
 	b.Update(perform(t, press("y")))
 	matches(t, shownBy(b), `parser has uncommitted changes`)
-	equal(t, isFile(filepath.Join(tree, "new")), true)
+	equal(t, disk.IsFile(filepath.Join(tree, "new")), true)
 	_ = os.Remove(filepath.Join(tree, "new"))
 	press("ctrl+x")
 	b.Update(perform(t, press("y")))
@@ -421,7 +425,7 @@ func TestListHasHelp(t *testing.T) {
 func TestViewOfATurnThatWasReadBeforeSaysHowItEnded(t *testing.T) {
 	b := browserOf(t)
 	w := b.entries[slices.IndexFunc(b.entries, func(e *entry) bool { return e.worker.Name == "docs" })].worker
-	m := newModel(newFollower(w, 1, 1), "title", b.config)
+	m := newModel(NewFollower(w, 1, 1), "title", b.config)
 	_, _ = m.follower.poll() // As the list does to show what was searched for.
 	m.View()
 	m.Update(pollMsg{})

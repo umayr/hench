@@ -4,23 +4,25 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/umayr/hench/internal/acp"
 )
 
 // progress sums up a turn from its log, short enough for a lead to ask for often.
 type progress struct {
-	Name    string      `json:"name"`
-	Turn    int         `json:"turn"`
-	State   workerState `json:"state"`
-	Reason  string      `json:"reason"`
-	TookMS  int64       `json:"took_ms"`
-	QuietMS int64       `json:"quiet_ms,omitempty"` // Since the agent last did or said anything.
-	Calls   int         `json:"calls"`
-	Failed  int         `json:"failed"`
-	Now     string      `json:"now,omitempty"`
-	NowMS   int64       `json:"now_ms,omitempty"`
-	Message string      `json:"last_message,omitempty"`
-	Asks    string      `json:"question,omitempty"`
-	Usage   *usage      `json:"usage,omitempty"`
+	Name    string     `json:"name"`
+	Turn    int        `json:"turn"`
+	State   State      `json:"state"`
+	Reason  string     `json:"reason"`
+	TookMS  int64      `json:"took_ms"`
+	QuietMS int64      `json:"quiet_ms,omitempty"` // Since the agent last did or said anything.
+	Calls   int        `json:"calls"`
+	Failed  int        `json:"failed"`
+	Now     string     `json:"now,omitempty"`
+	NowMS   int64      `json:"now_ms,omitempty"`
+	Message string     `json:"last_message,omitempty"`
+	Asks    string     `json:"question,omitempty"`
+	Usage   *acp.Usage `json:"usage,omitempty"`
 }
 
 func progressOf(w *worker) (progress, error) {
@@ -30,10 +32,10 @@ func progressOf(w *worker) (progress, error) {
 		return progress{}, err
 	}
 	p := progress{Name: w.Name, Turn: w.Turn, State: r.State, Reason: r.Reason, TookMS: r.DurationMS, Usage: r.Usage, Asks: r.Question}
-	seen := newWatch(w)
+	seen := NewWatch(w)
 	seen.read()
 	t, first, last := &seen.transcript, seen.first, seen.last
-	if r.State != stateRunning {
+	if r.State != Running {
 		t.end()
 	}
 	now := time.Now().UnixMilli()
@@ -44,7 +46,7 @@ func progressOf(w *worker) (progress, error) {
 		}
 	}
 	p.Message = oneLine(t.lastMessage(), 300)
-	if r.State != stateRunning || first == 0 {
+	if r.State != Running || first == 0 {
 		return p, nil
 	}
 	p.TookMS, p.QuietMS = now-first, now-last
@@ -58,9 +60,9 @@ func progressOf(w *worker) (progress, error) {
 func (p progress) String() string {
 	ms := func(n int64) string { return shortTime(time.Duration(n) * time.Millisecond) }
 	head := fmt.Sprintf("%s: %s", p.Name, p.Reason)
-	if p.State == stateRunning {
+	if p.State == Running {
 		head = fmt.Sprintf("%s: running for %s", p.Name, ms(p.TookMS))
-	} else if p.State == stateAsking {
+	} else if p.State == Asking {
 		head += " after " + ms(p.TookMS)
 	} else if p.TookMS > 0 {
 		head += " in " + ms(p.TookMS)
@@ -80,7 +82,7 @@ func (p progress) String() string {
 	lines := []string{head}
 	if p.Now != "" {
 		lines = append(lines, fmt.Sprintf("now, for %s: %s", ms(p.NowMS), p.Now))
-	} else if p.State == stateRunning {
+	} else if p.State == Running {
 		lines = append(lines, "now: thinking, quiet for "+ms(p.QuietMS))
 	}
 	if p.Asks != "" {

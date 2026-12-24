@@ -24,7 +24,7 @@ var version string
 var skill string
 
 func main() {
-	os.Exit(runCLI(os.Args[1:], build{version: versionOf(version), skill: skill}))
+	os.Exit(Run(os.Args[1:], build{version: versionOf(version), skill: skill}))
 }
 
 // versionOf is the version that was set, or the one Go knows when go install fetched it.

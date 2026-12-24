@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/json"
 	"os"
+
+	"github.com/umayr/hench/internal/acp"
 )
 
 // follower reads a turn's log into a transcript as they grow.
@@ -15,8 +17,8 @@ type follower struct {
 	result     result
 }
 
-// newFollower follows a turn, after the ones since first, which are over.
-func newFollower(w *worker, first, turn int) *follower {
+// NewFollower follows a turn, after the ones since first, which are over.
+func NewFollower(w *worker, first, turn int) *follower {
 	f := &follower{worker: w, turn: turn, log: tail{path: w.files(turn).log}}
 	for n := first; n <= turn; n++ {
 		message, err := os.ReadFile(w.files(n).brief)
@@ -45,7 +47,7 @@ func (f *follower) poll() (bool, error) {
 		return false, err
 	}
 	changed := f.log.each(f.transcript.addLine)
-	if r.State != stateRunning {
+	if r.State != Running {
 		f.ended, f.result = true, r
 		f.transcript.end()
 	}
@@ -69,13 +71,13 @@ type watch struct {
 	began       map[*item]int64
 }
 
-func newWatch(w *worker) *watch {
+func NewWatch(w *worker) *watch {
 	return &watch{log: tail{path: w.files(w.Turn).log}, began: map[*item]int64{}}
 }
 
 func (s *watch) read() {
 	s.log.each(func(line []byte) {
-		var n notification
+		var n acp.Notification
 		if json.Unmarshal(line, &n) != nil {
 			return
 		}

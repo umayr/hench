@@ -1,4 +1,5 @@
-package main
+// Package config reads the user's settings.
+package config
 
 import (
 	"bytes"
@@ -13,24 +14,25 @@ import (
 	"time"
 
 	"github.com/pelletier/go-toml/v2"
+	"github.com/umayr/hench/internal/disk"
 )
 
-// config is the user's settings file. Only that file is read, never one from a
+// Config is the user's settings file. Only that file is read, never one from a
 // project: a repository could otherwise choose what runs here.
-type config struct {
-	Worktrees string                 `toml:"worktrees" comment:"Where --worktree makes a worker's folder, from the top of the repository."`
-	Agent     string                 `toml:"agent" comment:"The agent when --agent isn't given."`
-	KeepLogs  string                 `toml:"keep_logs" comment:"Delete workers that ended longer ago than this, such as \"14d\". Empty keeps all."`
-	History   string                 `toml:"history" comment:"Keep the briefs, transcripts and reports of deleted workers for this long, such as \"30d\". Empty keeps none."`
-	OnFinish  string                 `toml:"on_finish" comment:"A shell command for when a turn ends. It gets HENCH_NAME, HENCH_STATE, HENCH_REASON, HENCH_CWD and HENCH_DIR."`
-	Heavy     int                    `toml:"heavy" comment:"How many commands under \"hench heavy\" run at once, in all sessions together. Workers are told to run builds\nand tests with it. 0 is no limit, and tells them nothing."`
-	Pane      paneConfig             `toml:"pane"`
-	View      viewConfig             `toml:"view"`
-	Tools     toolsConfig            `toml:"tools"`
-	Agents    map[string]agentConfig `toml:"agents"`
+type Config struct {
+	Worktrees string           `toml:"worktrees" comment:"Where --worktree makes a worker's folder, from the top of the repository."`
+	Agent     string           `toml:"agent" comment:"The agent when --agent isn't given."`
+	KeepLogs  string           `toml:"keep_logs" comment:"Delete workers that ended longer ago than this, such as \"14d\". Empty keeps all."`
+	History   string           `toml:"history" comment:"Keep the briefs, transcripts and reports of deleted workers for this long, such as \"30d\". Empty keeps none."`
+	OnFinish  string           `toml:"on_finish" comment:"A shell command for when a turn ends. It gets HENCH_NAME, HENCH_STATE, HENCH_REASON, HENCH_CWD and HENCH_DIR."`
+	Heavy     int              `toml:"heavy" comment:"How many commands under \"hench heavy\" run at once, in all sessions together. Workers are told to run builds\nand tests with it. 0 is no limit, and tells them nothing."`
+	Pane      Pane             `toml:"pane"`
+	View      View             `toml:"view"`
+	Tools     Tools            `toml:"tools"`
+	Agents    map[string]Agent `toml:"agents"`
 }
 
-type paneConfig struct {
+type Pane struct {
 	Open  string `toml:"open" comment:"\"auto\" uses the command below for the terminal it's started in. Or give one\nshell command for everywhere, or \"\" for no pane."`
 	Rex   string `toml:"rex" comment:"Shell commands that open a pane: {view} is what to run in it, {name} the worker and {cwd} its folder."`
 	Herdr string `toml:"herdr"`
@@ -39,7 +41,7 @@ type paneConfig struct {
 	CloseAfter string `toml:"close_after" comment:"Close a view this long after its turn finished or was followed by another, and nobody touched it.\nOne that failed or waits for an answer stays. Empty closes none."`
 }
 
-type viewConfig struct {
+type View struct {
 	SpinnerMS int    `toml:"spinner_ms"`
 	Running   string `toml:"running" comment:"Colours, as \"#rrggbb\". The background of a row follows its colour."`
 	OK        string `toml:"ok"`
@@ -50,12 +52,12 @@ type viewConfig struct {
 	Text       string `toml:"text" comment:"The text on any of those backgrounds."`
 }
 
-type toolsConfig struct {
+type Tools struct {
 	Git    string `toml:"git" comment:"What shows a worker's changes, run in its folder: \"lazygit\", \"tig\" or any shell command. \"auto\" is the\nfirst of those two that's installed."`
 	Search string `toml:"search" comment:"What picks a line when you search transcripts. It gets lines of an id, a tab and the text, and prints the\none that was chosen."`
 }
 
-type agentConfig struct {
+type Agent struct {
 	Command    string         `toml:"command,omitempty" comment:"The program, when it isn't the agent's usual one."`
 	Model      string         `toml:"model,omitempty"`
 	Effort     string         `toml:"effort,omitempty"`
@@ -69,8 +71,8 @@ type agentConfig struct {
 	Allow      bool           `toml:"allow,omitempty" comment:"ACP: grant what the agent asks permission for, instead of refusing."`
 }
 
-// unknownAgent is the error for an agent that's neither built in nor in the settings.
-func (c *config) unknownAgent(name string) error {
+// UnknownAgent is the error for an agent that's neither built in nor in the settings.
+func (c *Config) UnknownAgent(name string) error {
 	names := []string{"claude", "pi"}
 	for name := range c.Agents {
 		if !slices.Contains(names, name) {
@@ -78,19 +80,19 @@ func (c *config) unknownAgent(name string) error {
 		}
 	}
 	slices.Sort(names)
-	return fmt.Errorf("%s is not one of: %s (add others to %s)", name, strings.Join(names, ", "), configFile())
+	return fmt.Errorf("%s is not one of: %s (add others to %s)", name, strings.Join(names, ", "), File())
 }
 
-// defaultBackground is what the default colours were tuned on.
-const defaultBackground = "#21222c"
+// DefaultBackground is what the default colours were tuned on.
+const DefaultBackground = "#21222c"
 
 var colourCode = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
-func defaultConfig() *config {
-	return &config{
+func Default() *Config {
+	return &Config{
 		Agent: "claude", Worktrees: ".worktree", Heavy: 2,
 		// Each opens beside the lead's pane and leaves the focus there.
-		Pane: paneConfig{
+		Pane: Pane{
 			Open:  "auto",
 			Rex:   `rex run -b "$REX_BLOCK" --split=right --focus=false --json --label {name} --cwd {cwd} -- {view}`,
 			Herdr: `hc run --bg --rm --json --no-notify --parent "$HC_TERMINAL_ID" --cwd {cwd} --label workbench.title={name} -- {view}`,
@@ -98,23 +100,23 @@ func defaultConfig() *config {
 
 			CloseAfter: "1h",
 		},
-		View: viewConfig{
+		View: View{
 			SpinnerMS: 80, Running: "#bd93f9", OK: "#50fa7b", Failed: "#ff5555", Mixed: "#ffb86c",
-			Background: defaultBackground, Text: "#f8f8f2",
+			Background: DefaultBackground, Text: "#f8f8f2",
 		},
 		// The preview has the whole of a long line. The last two undo what FZF_DEFAULT_OPTS
 		// may say for lists of files.
-		Tools: toolsConfig{Git: "auto", Search: `fzf --delimiter '\t' --with-nth 2.. --exact --no-sort --layout reverse --preview 'printf %s {2..}' --preview-window down:4:wrap --height 100% --no-multi`},
+		Tools: Tools{Git: "auto", Search: `fzf --delimiter '\t' --with-nth 2.. --exact --no-sort --layout reverse --preview 'printf %s {2..}' --preview-window down:4:wrap --height 100% --no-multi`},
 	}
 }
 
-func configFile() string {
-	return filepath.Join(xdg("XDG_CONFIG_HOME", ".config"), "hench/config.toml")
+func File() string {
+	return filepath.Join(disk.XDG("XDG_CONFIG_HOME", ".config"), "hench/config.toml")
 }
 
-func loadConfig() (*config, error) {
-	c := defaultConfig()
-	data, err := os.ReadFile(configFile())
+func Load() (*Config, error) {
+	c := Default()
+	data, err := os.ReadFile(File())
 	if errors.Is(err, fs.ErrNotExist) {
 		return c, nil
 	} else if err != nil {
@@ -125,49 +127,49 @@ func loadConfig() (*config, error) {
 		var strict *toml.StrictMissingError
 		var syntax *toml.DecodeError
 		if errors.As(err, &strict) {
-			return c, fmt.Errorf("%s has settings hench doesn't know:\n%s", configFile(), strict.String())
+			return c, fmt.Errorf("%s has settings hench doesn't know:\n%s", File(), strict.String())
 		} else if errors.As(err, &syntax) {
-			return c, fmt.Errorf("%s:\n%s", configFile(), syntax.String())
+			return c, fmt.Errorf("%s:\n%s", File(), syntax.String())
 		}
-		return c, fmt.Errorf("%s: %w", configFile(), err)
+		return c, fmt.Errorf("%s: %w", File(), err)
 	}
-	return c, c.check()
+	return c, c.Check()
 }
 
-func (c *config) check() error {
-	if _, err := parseDuration(c.KeepLogs); c.KeepLogs != "" && err != nil {
-		return fmt.Errorf("%s: keep_logs: %w", configFile(), err)
+func (c *Config) Check() error {
+	if _, err := ParseDuration(c.KeepLogs); c.KeepLogs != "" && err != nil {
+		return fmt.Errorf("%s: keep_logs: %w", File(), err)
 	}
-	if _, err := parseDuration(c.History); c.History != "" && err != nil {
-		return fmt.Errorf("%s: history: %w", configFile(), err)
+	if _, err := ParseDuration(c.History); c.History != "" && err != nil {
+		return fmt.Errorf("%s: history: %w", File(), err)
 	}
-	if _, err := parseDuration(c.Pane.CloseAfter); c.Pane.CloseAfter != "" && err != nil {
-		return fmt.Errorf("%s: pane.close_after: %w", configFile(), err)
+	if _, err := ParseDuration(c.Pane.CloseAfter); c.Pane.CloseAfter != "" && err != nil {
+		return fmt.Errorf("%s: pane.close_after: %w", File(), err)
 	}
 	for _, colour := range []string{c.View.Running, c.View.OK, c.View.Failed, c.View.Mixed, c.View.Background, c.View.Text} {
 		if !colourCode.MatchString(colour) {
-			return fmt.Errorf("%s: %q is not a colour like #bd93f9", configFile(), colour)
+			return fmt.Errorf("%s: %q is not a colour like #bd93f9", File(), colour)
 		}
 	}
 	if c.Heavy < 0 {
-		return fmt.Errorf("%s: heavy must not be negative", configFile())
+		return fmt.Errorf("%s: heavy must not be negative", File())
 	}
 	if c.View.SpinnerMS < 20 {
-		return fmt.Errorf("%s: spinner_ms must be at least 20", configFile())
+		return fmt.Errorf("%s: spinner_ms must be at least 20", File())
 	}
 	for name, a := range c.Agents {
-		if _, err := parseDuration(a.Background); a.Background != "" && err != nil {
-			return fmt.Errorf("%s: agents.%s: background_limit: %w", configFile(), name, err)
+		if _, err := ParseDuration(a.Background); a.Background != "" && err != nil {
+			return fmt.Errorf("%s: agents.%s: background_limit: %w", File(), name, err)
 		}
 		if a.App != "" && !appID.MatchString(a.App) {
-			return fmt.Errorf("%s: agents.%s: app: %q is not a name like claude-code", configFile(), name, a.App)
+			return fmt.Errorf("%s: agents.%s: app: %q is not a name like claude-code", File(), name, a.App)
 		}
 		if name != "claude" && name != "pi" && a.ACP == "" {
-			return fmt.Errorf("%s: agents.%s needs acp, the command that starts it", configFile(), name)
+			return fmt.Errorf("%s: agents.%s needs acp, the command that starts it", File(), name)
 		}
 	}
 	if c.Agent != "claude" && c.Agent != "pi" && c.Agents[c.Agent].ACP == "" {
-		return c.unknownAgent(c.Agent)
+		return c.UnknownAgent(c.Agent)
 	}
 	return nil
 }
@@ -175,8 +177,8 @@ func (c *config) check() error {
 // appID is what the Program Status Protocol allows as a program's name.
 var appID = regexp.MustCompile(`^[A-Za-z0-9_.+-]{1,32}$`)
 
-// app is what a view tells its terminal is running: the agent, by the name it goes by there.
-func (c *config) app(agent string) string {
+// App is what a view tells its terminal is running: the agent, by the name it goes by there.
+func (c *Config) App(agent string) string {
 	if set := c.Agents[agent].App; set != "" {
 		return set
 	} else if agent == "claude" {
@@ -185,17 +187,17 @@ func (c *config) app(agent string) string {
 	return agent
 }
 
-func (a agentConfig) program(usual string) string {
+func (a Agent) Program(usual string) string {
 	if a.Command != "" {
-		return expandHome(a.Command)
+		return disk.ExpandHome(a.Command)
 	}
 	return usual
 }
 
 var days = regexp.MustCompile(`^(\d+)d$`)
 
-// parseDuration reads Go's durations, such as 1h30m, and days, such as 14d.
-func parseDuration(text string) (time.Duration, error) {
+// ParseDuration reads Go's durations, such as 1h30m, and days, such as 14d.
+func ParseDuration(text string) (time.Duration, error) {
 	d, err := time.ParseDuration(text)
 	if found := days.FindStringSubmatch(text); found != nil {
 		d, err = time.ParseDuration(found[1] + "h")

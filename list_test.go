@@ -8,6 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/umayr/hench/internal/config"
+	"github.com/umayr/hench/internal/disk"
+	"github.com/umayr/hench/internal/proc"
+
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -83,20 +87,20 @@ func browserOf(t *testing.T) *browser {
 		_ = os.WriteFile(w.files(1).brief, []byte(brief), 0o600)
 		_ = os.WriteFile(w.files(1).log, nil, 0o600)
 		if r == nil {
-			_ = recordProcess(w.files(1).run, os.Getpid())
+			_ = proc.Record(w.files(1).run, os.Getpid())
 			return
 		}
-		_ = writeJSON(w.files(1).result, r)
+		_ = disk.WriteJSON(w.files(1).result, r)
 		when := time.Now().Add(-old)
 		_ = os.Chtimes(w.files(1).result, when, when)
 	}
-	live := func(name string) string { return filepath.Join(stateRoot(), name) }
+	live := func(name string) string { return filepath.Join(Root(), name) }
 	add(live("apps"), "apps", nil, "# Check the **apps**\n\nMore.", 0)
 	add(live("docs"), "docs", &result{OK: true, State: "finished", Report: "\n## Docs are `done`\nx", DurationMS: 90_000}, "b", 3*time.Hour)
 	add(live("broken"), "broken", &result{State: "failed", Reason: "no\x1b[31m model"}, "b", time.Hour)
 	add(live("asks"), "asks", &result{State: "asking", Question: "Which port?"}, "b", 5*time.Hour)
 	add(filepath.Join(historyRoot(), "docs.1"), "docs", &result{OK: true, State: "finished", Report: "An older one."}, "b", 72*time.Hour)
-	b := newBrowser(defaultConfig())
+	b := newBrowser(config.Default())
 	b.rows = 40
 	if err := b.load(); err != nil {
 		t.Fatal(err)
@@ -196,7 +200,7 @@ func TestBrowserOnlyTurnsTheLoadersOfRunningWorkers(t *testing.T) {
 	equal(t, len(b.loaders), 1)
 	at := b.loaders[0]
 	matches(t, strings.Split(ansi.Strip(before.Content), "\n")[at.y], `^  ⠋ apps`)
-	equal(t, listLoaders{b}.String(), testLooks.turn([]loader{{2, at.y, plain}}, 1))
+	equal(t, listLoaders{browser: b}.String(), testLooks.turn([]loader{{x: 2, y: at.y, state: plain}}, 1))
 	b.press("a", "n", "s", "w", "e", "r")
 	b.View()
 	equal(t, len(b.loaders), 0)
@@ -245,7 +249,7 @@ func TestBrowserKeepsItsPlaceAsWorkersComeAndGo(t *testing.T) {
 	b := browserOf(t)
 	b.press("down", "down")
 	matches(t, shownBy(b), `› ✗ broken`)
-	c := &config{History: "30d"}
+	c := &config.Config{History: "30d"}
 	if err := b.entries[0].worker.remove(c); err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +266,7 @@ func TestBrowserKeepsItsPlaceAsWorkersComeAndGo(t *testing.T) {
 
 func TestEscGoesBackToTheListOnlyWhenOpenedFromIt(t *testing.T) {
 	w := &worker{Name: "x", Turn: 1, dir: t.TempDir()}
-	f := newFollower(w, 1, 1)
+	f := NewFollower(w, 1, 1)
 	m := &model{follower: f, screen: newScreen(&f.transcript, testLooks, "/", "title")}
 	esc := func() bool {
 		_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})

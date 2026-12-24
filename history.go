@@ -10,18 +10,20 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/umayr/hench/internal/config"
 )
 
 // historyRoot is where deleted workers' transcripts are kept. No worker's name starts
 // with a dot.
-func historyRoot() string { return filepath.Join(stateRoot(), ".history") }
+func historyRoot() string { return filepath.Join(Root(), ".history") }
 
 // What's worth reading later. The agent's own output has nearly the same as the log, at
 // several times the size.
 var kept = regexp.MustCompile(`^(worker\.json|brief-\d+\.md|log-\d+\.jsonl|result-\d+\.json)$`)
 
 // remove deletes a worker's files, or moves them to the history when that's on.
-func (w *worker) remove(c *config) error {
+func (w *worker) remove(c *config.Config) error {
 	if c.History == "" {
 		return os.RemoveAll(w.dir)
 	}
@@ -43,11 +45,11 @@ func (w *worker) remove(c *config) error {
 }
 
 // pruneHistory deletes what has been in the history for longer than it's kept.
-func pruneHistory(c *config) error {
+func pruneHistory(c *config.Config) error {
 	if c.History == "" {
 		return nil
 	}
-	keep, err := parseDuration(c.History)
+	keep, err := config.ParseDuration(c.History)
 	if err != nil {
 		return err
 	}
@@ -70,18 +72,18 @@ func pruneHistory(c *config) error {
 
 // prune deletes workers that ended longer ago than keep_logs, and what's too old for the
 // history.
-func prune(c *config) error {
+func prune(c *config.Config) error {
 	if err := pruneHistory(c); err != nil {
 		return err
 	}
 	if c.KeepLogs == "" {
 		return nil
 	}
-	keep, err := parseDuration(c.KeepLogs)
+	keep, err := config.ParseDuration(c.KeepLogs)
 	if err != nil {
 		return err
 	}
-	all, err := allWorkers()
+	all, err := All()
 	if err != nil {
 		return err
 	}

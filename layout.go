@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/umayr/hench/internal/config"
 )
 
 // What a pane shows. A message and the calls after it are one step: closed, one line
@@ -178,7 +179,7 @@ func rgb(colour string) [3]int {
 	return [3]int{int(value >> 16), int(value >> 8 & 255), int(value & 255)}
 }
 
-func looksOf(v viewConfig) looks {
+func looksOf(v config.View) looks {
 	code := func(c [3]int) string { return fmt.Sprintf("2;%d;%d;%d", c[0], c[1], c[2]) }
 	backdrop, text := rgb(v.Background), "38;"+code(rgb(v.Text))
 	tinted := func(mark, colour string) look {
@@ -187,10 +188,10 @@ func looksOf(v viewConfig) looks {
 		for i := range own {
 			back[i] = backdrop[i] + (own[i]-backdrop[i])*12/100
 		}
-		if tuned, found := backs[colour]; found && v.Background == defaultBackground {
+		if tuned, found := backs[colour]; found && v.Background == config.DefaultBackground {
 			back = tuned
 		}
-		return look{mark, "38;" + code(own), "48;" + code(back), text}
+		return look{mark: mark, fore: "38;" + code(own), back: "48;" + code(back), text: text}
 	}
 	return looks{
 		running:   tinted("●", v.Running),
@@ -198,7 +199,7 @@ func looksOf(v viewConfig) looks {
 		failed:    tinted("✗", v.Failed),
 		mixed:     tinted("!", v.Mixed),
 		asking:    tinted("?", v.Mixed),
-		stopped:   {"■", "2", "48;" + code(backdrop), text},
+		stopped:   {mark: "■", fore: "2", back: "48;" + code(backdrop), text: text},
 	}
 }
 
@@ -440,7 +441,7 @@ func (p painter) stepRows(step *item) []row {
 	case several && step.open:
 		for _, call := range step.calls {
 			for i, text := range p.callRows(call, nested) {
-				rows = append(rows, row{text, call, call.state(), i == 0})
+				rows = append(rows, row{text: text, item: call, state: call.state(), first: i == 0})
 			}
 		}
 	case several && itsState == running:
@@ -484,7 +485,7 @@ func (p painter) toldRows(i *item) []row {
 			mark, lines = "▶ ", append(lines[:toldLines:toldLines], dim(fmt.Sprintf("… %d more lines", more)))
 		}
 	}
-	rows := []row{{"  " + dim(mark) + bold(i.told), i, i.state(), true}}
+	rows := []row{{text: "  " + dim(mark) + bold(i.told), item: i, state: i.state(), first: true}}
 	for _, line := range lines {
 		rows = append(rows, row{text: "    " + line, item: i, state: i.state()})
 	}
@@ -515,7 +516,7 @@ func (p painter) rows(i *item) []row {
 	}
 	var rows []row
 	for n, text := range p.callRows(i, "  ") {
-		rows = append(rows, row{text, i, i.state(), n == 0})
+		rows = append(rows, row{text: text, item: i, state: i.state(), first: n == 0})
 	}
 	return rows
 }
@@ -578,9 +579,9 @@ func footer(r result) string {
 	text := red("✗ failed" + took + ": " + clean(r.Reason))
 	if r.OK {
 		text = green("✓ " + r.Reason + took)
-	} else if r.State == stateAsking {
+	} else if r.State == Asking {
 		text = yellow("? " + r.Reason)
-	} else if r.State == stateStopped {
+	} else if r.State == Stopped {
 		text = "■ stopped" + took
 	}
 	if r.Usage != nil && r.Usage.Input > 0 {

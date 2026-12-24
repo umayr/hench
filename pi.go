@@ -12,11 +12,15 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/umayr/hench/internal/acp"
+	"github.com/umayr/hench/internal/config"
+	"github.com/umayr/hench/internal/disk"
 )
 
 // piAgent runs Pi as `pi -p --mode json`. Pi has no mode that checks its commands,
 // so it runs every one it decides to.
-type piAgent struct{ agentConfig }
+type piAgent struct{ config.Agent }
 
 // prepare takes the model and effort from a profile when the settings name a file of
 // them. Then no worker can use a model that isn't in it.
@@ -31,7 +35,7 @@ func (p piAgent) prepare(w *worker) error {
 		Default  string `json:"defaultProfile"`
 		Profiles map[string]struct{ Model, Effort string }
 	}
-	if err := readJSON(expandHome(p.Profiles), &file); err != nil {
+	if err := disk.ReadJSON(disk.ExpandHome(p.Profiles), &file); err != nil {
 		return err
 	}
 	if w.Model == "" {
@@ -84,13 +88,13 @@ func piProvider(model string) ([]string, error) {
 	}
 	home := os.Getenv("PI_CODING_AGENT_DIR")
 	if home == "" {
-		home = expandHome("~/.pi/agent")
+		home = disk.ExpandHome("~/.pi/agent")
 	}
 	dir := filepath.Join(home, "npm/node_modules", name)
 	var manifest struct {
 		Pi struct{ Extensions []string }
 	}
-	if err := readJSON(filepath.Join(dir, "package.json"), &manifest); err != nil || len(manifest.Pi.Extensions) == 0 {
+	if err := disk.ReadJSON(filepath.Join(dir, "package.json"), &manifest); err != nil || len(manifest.Pi.Extensions) == 0 {
 		return nil, fmt.Errorf("model %s needs the %s Pi package; install it with: pi install npm:%s", model, name, name)
 	}
 	var args []string
@@ -113,7 +117,7 @@ func (p piAgent) run(t *turn) result {
 		t.complain("%v", err)
 		return result{Reason: err.Error()}
 	}
-	cmd := exec.Command(p.program("pi"), args...)
+	cmd := exec.Command(p.Program("pi"), args...)
 	t.noise = piNoise
 	// Workers don't delegate, and don't report as the lead's pane.
 	cmd.Env = append(os.Environ(), "PI_SUBAGENT_CHILD=1")
@@ -129,9 +133,9 @@ var piNoise = regexp.MustCompile(`^Warning: No (project session found with id|mo
 
 // piReader turns Pi's JSON events into ACP updates.
 type piReader struct {
-	emit     func(update)
+	emit     func(acp.Update)
 	last     piMessage
-	usage    usage
+	usage    acp.Usage
 	settled  bool
 	aborted  bool
 	messages int
@@ -184,14 +188,14 @@ func (p *piReader) read(line []byte) {
 		if json.Unmarshal(event.Message, &message) == nil && message.Role == "assistant" {
 			p.last = message
 			u := message.Usage
-			p.usage.add(u.Input+u.Read+u.Write, u.Read, u.Output)
+			p.usage.Add(u.Input+u.Read+u.Write, u.Read, u.Output)
 			p.message(message)
 		}
 	case "tool_execution_end":
 		p.toolResult(event)
 	case "agent_settled":
 		p.settled, p.aborted = true, event.Aborted
-		p.emit(stateUpdate("idle", "end_turn", nil))
+		p.emit(acp.StateUpdate("idle", "end_turn", nil))
 	}
 }
 
@@ -201,18 +205,18 @@ func (p *piReader) message(message piMessage) {
 		id := "message-" + strconv.Itoa(p.messages)
 		switch part.Type {
 		case "text":
-			p.emit(messageChunk(id, part.Text))
+			p.emit(acp.MessageChunk(id, part.Text))
 		case "thinking":
 			if part.Thinking != "" {
-				u := messageChunk(id, part.Thinking)
+				u := acp.MessageChunk(id, part.Thinking)
 				u.Kind = "agent_thought_chunk"
 				p.emit(u)
 			}
 		case "toolCall":
 			input := piInput(part.Arguments)
-			p.emit(update{
-				Kind: "tool_call_update", ToolCallID: part.ID, Name: piName(part.Name), Title: toolTitle(part.Name, input),
-				ToolKind: toolKind(part.Name), Status: "in_progress", RawInput: raw(input),
+			p.emit(acp.Update{
+				Kind: "tool_call_update", ToolCallID: part.ID, Name: piName(part.Name), Title: acp.ToolTitle(part.Name, input),
+				ToolKind: acp.ToolKind(part.Name), Status: "in_progress", RawInput: acp.Raw(input),
 			})
 		}
 	}
@@ -267,7 +271,7 @@ func (p *piReader) toolResult(event piEvent) {
 		text = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(text), fmt.Sprintf("Command exited with code %d", code)))
 		text = fmt.Sprintf("Exit code %d\n%s", code, text)
 	}
-	u := update{Kind: "tool_call_update", ToolCallID: event.ToolCallID, Status: "completed", Content: textContent(text)}
+	u := acp.Update{Kind: "tool_call_update", ToolCallID: event.ToolCallID, Status: "completed", Content: acp.TextContent(text)}
 	if event.IsError {
 		u.Status = "failed"
 	}

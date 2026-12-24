@@ -1,4 +1,7 @@
-package main
+// Package acp has the part of the Agent Client Protocol, version 2, that hench writes and
+// reads. Every log is a list of `session/update` notifications, whichever agent ran.
+// https://agentclientprotocol.com/protocol/v2/overview
+package acp
 
 import (
 	"encoding/base64"
@@ -7,41 +10,37 @@ import (
 	"strings"
 )
 
-// The part of the Agent Client Protocol, version 2, that hench writes and reads.
-// Every log is a list of `session/update` notifications, whichever agent ran.
-// https://agentclientprotocol.com/protocol/v2/overview
-
-type notification struct {
+type Notification struct {
 	JSONRPC string       `json:"jsonrpc"`
 	Method  string       `json:"method"`
-	Params  updateParams `json:"params"`
+	Params  UpdateParams `json:"params"`
 }
 
-type updateParams struct {
+type UpdateParams struct {
 	SessionID string          `json:"sessionId"`
 	Update    json.RawMessage `json:"update"`
-	Meta      *logMeta        `json:"_meta,omitempty"`
+	Meta      *LogMeta        `json:"_meta,omitempty"`
 }
 
-// logMeta is what hench adds to each update in the log.
-type logMeta struct {
+// LogMeta is what hench adds to each update in the log.
+type LogMeta struct {
 	At int64 `json:"hench/at,omitempty"` // In milliseconds since 1970.
 }
 
-// usage counts the tokens of a turn. Those read from the cache cost much less.
-type usage struct {
+// Usage counts the tokens of a turn. Those read from the cache cost much less.
+type Usage struct {
 	Input  int64 `json:"input"`
 	Cached int64 `json:"cached"`
 	Output int64 `json:"output"`
 }
 
-func (u *usage) add(input, cached, output int64) {
+func (u *Usage) Add(input, cached, output int64) {
 	u.Input, u.Cached, u.Output = u.Input+input, u.Cached+cached, u.Output+output
 }
 
-// update is any of the session updates hench uses. Fields that are absent leave
+// Update is any of the session updates hench uses. Fields that are absent leave
 // what was said before unchanged, as ACP's own updates do.
-type update struct {
+type Update struct {
 	Kind string `json:"sessionUpdate"`
 
 	// Messages. Content is one block here, and a list of toolContent for calls.
@@ -60,29 +59,29 @@ type update struct {
 	TerminalID string      `json:"terminalId,omitempty"`
 	Command    string      `json:"command,omitempty"`
 	Output     *termOutput `json:"output,omitempty"`
-	ExitStatus *termExit   `json:"exitStatus,omitempty"`
+	ExitStatus *TermExit   `json:"exitStatus,omitempty"`
 	Data       string      `json:"data,omitempty"`
 
 	// The session's state. A nil Background says nothing about background work.
 	State      string        `json:"state,omitempty"`
 	StopReason string        `json:"stopReason,omitempty"`
-	Error      *rpcError     `json:"error,omitempty"`
-	Usage      *acpUsage     `json:"usage,omitempty"`
-	Background *[]background `json:"background,omitempty"`
+	Error      *RPCError     `json:"error,omitempty"`
+	Usage      *PromptUsage  `json:"usage,omitempty"`
+	Background *[]Background `json:"background,omitempty"`
 
 	// Notices, along with Title.
 	Severity    string `json:"severity,omitempty"`
 	Description string `json:"description,omitempty"`
 }
 
-type block struct {
+type Block struct {
 	Type string `json:"type"`
 	Text string `json:"text,omitempty"`
 }
 
-type toolContent struct {
+type ToolContent struct {
 	Type       string `json:"type"`
-	Content    *block `json:"content,omitempty"`
+	Content    *Block `json:"content,omitempty"`
 	TerminalID string `json:"terminalId,omitempty"`
 	// A diff: version 2 has a patch, version 1 the old and new text.
 	Path    string     `json:"path,omitempty"`
@@ -99,31 +98,31 @@ type termOutput struct {
 	Data string `json:"data"`
 }
 
-type termExit struct {
+type TermExit struct {
 	ExitCode *int   `json:"exitCode,omitempty"`
 	Signal   string `json:"signal,omitempty"`
 }
 
-type background struct {
+type Background struct {
 	Type       string `json:"type"`
 	TerminalID string `json:"terminalId,omitempty"`
 	ToolCallID string `json:"toolCallId,omitempty"`
 	SessionID  string `json:"sessionId,omitempty"`
 }
 
-type acpUsage struct {
+type PromptUsage struct {
 	Input  int64 `json:"inputTokens"`
 	Read   int64 `json:"cachedReadTokens"`
 	Write  int64 `json:"cachedWriteTokens"`
 	Output int64 `json:"outputTokens"`
 }
 
-type rpcError struct {
+type RPCError struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
 }
 
-func raw(value any) json.RawMessage {
+func Raw(value any) json.RawMessage {
 	data, err := json.Marshal(value)
 	if err != nil {
 		panic(err) // Only plain data gets here.
@@ -131,23 +130,23 @@ func raw(value any) json.RawMessage {
 	return data
 }
 
-func messageChunk(id, text string) update {
-	return update{Kind: "agent_message_chunk", MessageID: id, Content: raw(block{"text", text})}
+func MessageChunk(id, text string) Update {
+	return Update{Kind: "agent_message_chunk", MessageID: id, Content: Raw(Block{Type: "text", Text: text})}
 }
 
-func textContent(text string) json.RawMessage {
-	return raw([]toolContent{{Type: "content", Content: &block{"text", text}}})
+func TextContent(text string) json.RawMessage {
+	return Raw([]ToolContent{{Type: "content", Content: &Block{Type: "text", Text: text}}})
 }
 
-func stateUpdate(state, stopReason string, work []background) update {
+func StateUpdate(state, stopReason string, work []Background) Update {
 	if work == nil {
-		work = []background{}
+		work = []Background{}
 	}
-	return update{Kind: "state_update", State: state, StopReason: stopReason, Background: &work}
+	return Update{Kind: "state_update", State: state, StopReason: stopReason, Background: &work}
 }
 
-// toolKind is ACP's name for what a tool of Claude's or Pi's does.
-func toolKind(name string) string {
+// ToolKind is ACP's name for what a tool of Claude's or Pi's does.
+func ToolKind(name string) string {
 	switch strings.ToLower(name) {
 	case "bash", "bashoutput", "killshell":
 		return "execute"
@@ -163,8 +162,8 @@ func toolKind(name string) string {
 	return "other"
 }
 
-// toolTitle says in one line what a call does, from its input.
-func toolTitle(name string, input map[string]any) string {
+// ToolTitle says in one line what a call does, from its input.
+func ToolTitle(name string, input map[string]any) string {
 	for _, key := range []string{"description", "file_path", "pattern", "query", "command"} {
 		if text, _ := input[key].(string); text != "" {
 			line, _, _ := strings.Cut(text, "\n")
@@ -174,7 +173,7 @@ func toolTitle(name string, input map[string]any) string {
 	return name
 }
 
-func decodeOutput(data string) string {
+func DecodeOutput(data string) string {
 	text, err := base64.StdEncoding.DecodeString(data)
 	if err != nil {
 		return ""
@@ -183,7 +182,7 @@ func decodeOutput(data string) string {
 }
 
 // String says how many tokens were sent and written, as `120k tokens, 93% cached`.
-func (u *usage) String() string {
+func (u *Usage) String() string {
 	total := u.Input + u.Output
 	text := fmt.Sprintf("%d tokens", total)
 	if total >= 10_000_000 {

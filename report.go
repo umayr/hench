@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/umayr/hench/internal/config"
 )
 
 // described is a worker's turn as --json prints it.
@@ -20,14 +22,14 @@ type described struct {
 }
 
 func describe(w *worker, r result) described {
-	return described{w.Name, w.Turn, r, w.Agent, w.Model, w.Cwd, w.files(w.Turn).log}
+	return described{Name: w.Name, Turn: w.Turn, result: r, Agent: w.Agent, Model: w.Model, Cwd: w.Cwd, Log: w.files(w.Turn).log}
 }
 
 func status(r result) error {
 	switch {
-	case r.State == stateRunning:
+	case r.State == Running:
 		return exitError(exitRunning)
-	case r.State == stateAsking:
+	case r.State == Asking:
 		return exitError(exitAsking)
 	case !r.OK:
 		return exitError(exitFailed)
@@ -46,13 +48,13 @@ func (c waitCmd) Run() error {
 	limit := time.Duration(-1)
 	if c.For != "" {
 		var err error
-		if limit, err = parseDuration(c.For); err != nil {
+		if limit, err = config.ParseDuration(c.For); err != nil {
 			return usageError("--for: " + err.Error())
 		}
 	}
 	var all []*worker
 	for _, name := range c.Names {
-		w, err := loadWorker(name)
+		w, err := Load(name)
 		if err != nil {
 			return err
 		}
@@ -66,7 +68,7 @@ func (c waitCmd) Run() error {
 	var worst error
 	for i, r := range results {
 		// Those still running aren't news when any will do.
-		if r.State == stateRunning && c.Any && slices.ContainsFunc(results, result.ended) {
+		if r.State == Running && c.Any && slices.ContainsFunc(results, result.ended) {
 			continue
 		}
 		list = append(list, describe(all[i], r))
@@ -102,21 +104,21 @@ type statusCmd struct {
 func (c statusCmd) Run() error {
 	var chosen []*worker
 	for _, name := range c.Names {
-		w, err := loadWorker(name)
+		w, err := Load(name)
 		if err != nil {
 			return err
 		}
 		chosen = append(chosen, w)
 	}
 	if len(c.Names) == 0 {
-		all, err := allWorkers()
+		all, err := All()
 		if err != nil {
 			return err
 		}
 		for _, w := range all {
 			if r, err := w.status(w.Turn); err != nil {
 				return err
-			} else if r.State == stateRunning {
+			} else if r.State == Running {
 				chosen = append(chosen, w)
 			}
 		}
@@ -144,7 +146,7 @@ type reportCmd struct {
 }
 
 func (c reportCmd) Run() error {
-	w, err := loadWorker(c.Name)
+	w, err := Load(c.Name)
 	if err != nil {
 		return err
 	}
@@ -160,7 +162,7 @@ func (c reportCmd) Run() error {
 		return status(r)
 	}
 	log := w.files(w.Turn).log
-	if r.State == stateRunning {
+	if r.State == Running {
 		say("%s is still running; log: %s", w.Name, log)
 		return status(r)
 	}
@@ -170,7 +172,7 @@ func (c reportCmd) Run() error {
 	if len(r.Denied) > 0 {
 		say("denied tool calls: %s", strings.Join(r.Denied, ", "))
 	}
-	if r.State == stateAsking {
+	if r.State == Asking {
 		say("%s needs an answer; give it with: hench resume %[1]s", w.Name)
 	} else if !r.OK {
 		say("%s failed (%s); log: %s", w.Name, r.Reason, log)
@@ -183,7 +185,7 @@ type listCmd struct {
 }
 
 func (l listCmd) Run() error {
-	all, err := allWorkers()
+	all, err := All()
 	if err != nil {
 		return err
 	}

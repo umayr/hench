@@ -1,4 +1,4 @@
-package main
+package proc
 
 import (
 	"os"
@@ -8,9 +8,9 @@ import (
 
 const zombie = 5 // SZOMB in sys/proc.h
 
-// startTime is when a process started, or 0 when there is none. A system call, not
+// StartTime is when a process started, or 0 when there is none. A system call, not
 // `ps`: macOS checks every program that starts, which adds up when many wait.
-func startTime(pid int) int64 {
+func StartTime(pid int) int64 {
 	info, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
 	if err != nil || int(info.Proc.P_pid) != pid || info.Proc.P_stat == zombie {
 		return 0
@@ -25,7 +25,7 @@ func processes() []process {
 	for i := range all {
 		p := &all[i]
 		if p.Proc.P_stat != zombie {
-			list = append(list, process{int(p.Proc.P_pid), int(p.Eproc.Ppid), p.Proc.P_starttime.Nano()})
+			list = append(list, process{pid: int(p.Proc.P_pid), parent: int(p.Eproc.Ppid), started: p.Proc.P_starttime.Nano()})
 		}
 	}
 	return list

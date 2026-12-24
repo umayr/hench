@@ -1,4 +1,5 @@
-package main
+// Package disk reads and writes the small files hench keeps, and finds their folders.
+package disk
 
 import (
 	"encoding/json"
@@ -8,7 +9,8 @@ import (
 	"strings"
 )
 
-func xdg(variable, fallback string) string {
+// XDG is the folder an XDG variable names or, without one, fallback in the home folder.
+func XDG(variable, fallback string) string {
 	if dir := os.Getenv(variable); filepath.IsAbs(dir) {
 		return dir
 	}
@@ -16,7 +18,8 @@ func xdg(variable, fallback string) string {
 	return filepath.Join(home, fallback)
 }
 
-func readJSON(file string, value any) error {
+// ReadJSON reads a file into value. Its errors name the file.
+func ReadJSON(file string, value any) error {
 	data, err := os.ReadFile(file)
 	if err != nil {
 		return err
@@ -27,16 +30,17 @@ func readJSON(file string, value any) error {
 	return nil
 }
 
-func writeJSON(file string, value any) error {
+// WriteJSON replaces a file with value, indented for people.
+func WriteJSON(file string, value any) error {
 	data, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {
 		return err
 	}
-	return replaceFile(file, append(data, '\n'))
+	return Replace(file, append(data, '\n'))
 }
 
-// replaceFile renames the new file into place, since others read these as they change.
-func replaceFile(file string, data []byte) error {
+// Replace renames the new file into place, since others read these as they change.
+func Replace(file string, data []byte) error {
 	temp := fmt.Sprintf("%s.%d", file, os.Getpid())
 	if err := os.WriteFile(temp, data, 0o600); err != nil {
 		return err
@@ -44,12 +48,14 @@ func replaceFile(file string, data []byte) error {
 	return os.Rename(temp, file)
 }
 
-func isFile(path string) bool {
+// IsFile says whether there's a regular file, or a link to one.
+func IsFile(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.Mode().IsRegular()
 }
 
-func expandHome(path string) string {
+// ExpandHome is the path with a leading ~/ as the home folder.
+func ExpandHome(path string) string {
 	if rest, found := strings.CutPrefix(path, "~/"); found {
 		home, _ := os.UserHomeDir()
 		return filepath.Join(home, rest)

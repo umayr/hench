@@ -1,5 +1,7 @@
 package main
 
+import "github.com/umayr/hench/internal/config"
+
 // agent is a kind of coding agent: how to run a turn with it.
 type agent interface {
 	// prepare fills in the worker's model, and refuses what the agent can't do.
@@ -8,21 +10,21 @@ type agent interface {
 	run(t *turn) result
 }
 
-func newAgent(c *config, name string) (agent, error) {
+func newAgent(c *config.Config, name string) (agent, error) {
 	settings := c.Agents[name]
 	switch {
 	case settings.ACP != "":
-		return acpAgent{settings}, nil
+		return acpAgent{Agent: settings}, nil
 	case name == "claude":
-		return claudeAgent{settings}, nil
+		return claudeAgent{Agent: settings}, nil
 	case name == "pi":
-		return piAgent{settings}, nil
+		return piAgent{Agent: settings}, nil
 	}
-	return nil, c.unknownAgent(name)
+	return nil, c.UnknownAgent(name)
 }
 
-// prepareWorker fills in the worker's model for its agent, and refuses what that can't do.
-func prepareWorker(c *config, w *worker) error {
+// Prepare fills in the worker's model for its agent, and refuses what that can't do.
+func Prepare(c *config.Config, w *worker) error {
 	a, err := newAgent(c, w.Agent)
 	if err != nil {
 		return err

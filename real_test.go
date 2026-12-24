@@ -65,7 +65,7 @@ func TestRealAgents(t *testing.T) {
 // checkClaudeTools finds a tool that Claude renamed or dropped: it ignores names it
 // doesn't know.
 func checkClaudeTools(t *testing.T, name string) {
-	w, err := loadWorker(name)
+	w, err := Load(name)
 	if err != nil {
 		t.Fatal(err)
 	}

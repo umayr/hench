@@ -8,15 +8,18 @@ import (
 	"strings"
 	"time"
 
+	"github.com/umayr/hench/internal/config"
+	"github.com/umayr/hench/internal/disk"
+
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/term"
 )
 
-// view shows a turn in this terminal until it's over and closed, or closed earlier.
+// Show shows a turn in this terminal until it's over and closed, or closed earlier.
 // Without a terminal it waits for the end and prints the turn.
-func view(w *worker, first, turn int, c *config) error {
-	f := newFollower(w, first, turn)
+func Show(w *worker, first, turn int, c *config.Config) error {
+	f := NewFollower(w, first, turn)
 	title := header(w, turn)
 	l := looksOf(c.View)
 	columns := 80
@@ -24,7 +27,7 @@ func view(w *worker, first, turn int, c *config) error {
 		m := newModel(f, title, c)
 		if c.Pane.CloseAfter != "" {
 			var err error
-			if m.closeAfter, err = parseDuration(c.Pane.CloseAfter); err != nil {
+			if m.closeAfter, err = config.ParseDuration(c.Pane.CloseAfter); err != nil {
 				return err
 			}
 		}
@@ -45,7 +48,7 @@ func view(w *worker, first, turn int, c *config) error {
 	}
 	// Leaves the transcript, with the calls opened there, in the scrollback.
 	fmt.Println(title + "\n")
-	for _, r := range layout(f.transcript.items, painter{l, w.Cwd, columns}.rows) {
+	for _, r := range layout(f.transcript.items, painter{looks: l, cwd: w.Cwd, width: columns}.rows) {
 		fmt.Println(l.paint(r, 0))
 	}
 	if f.ended {
@@ -75,7 +78,7 @@ type model struct {
 	closing  bool   // Nothing is to bring the view back.
 	program  string // What brings the view back.
 	app      string // What the terminal is told is running.
-	tools    toolsConfig
+	tools    config.Tools
 	err      error
 	// When the view closes by itself: this long after it was last touched. 0 is never.
 	closeAfter time.Duration
@@ -85,10 +88,10 @@ type model struct {
 	drawn *tea.View
 }
 
-func newModel(f *follower, title string, c *config) *model {
+func newModel(f *follower, title string, c *config.Config) *model {
 	return &model{
 		follower: f, screen: newScreen(&f.transcript, looksOf(c.View), f.worker.Cwd, title),
-		spin: time.Duration(c.View.SpinnerMS) * time.Millisecond, program: ownName(), app: c.app(f.worker.Agent),
+		spin: time.Duration(c.View.SpinnerMS) * time.Millisecond, program: ownName(), app: c.App(f.worker.Agent),
 		touched: now(), tools: c.Tools,
 	}
 }
@@ -160,7 +163,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.expired() {
 			return m.close()
 		}
-		if !m.gone && !isFile(m.follower.worker.files(m.follower.turn).log) {
+		if !m.gone && !disk.IsFile(m.follower.worker.files(m.follower.turn).log) {
 			m.deleted()
 		}
 		if m.gone {
@@ -178,7 +181,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.frame++
-		return m, tea.Batch(tea.Raw(loaders{m}), after(m.spin, spinMsg{}))
+		return m, tea.Batch(tea.Raw(loaders{model: m}), after(m.spin, spinMsg{}))
 	case tea.WindowSizeMsg:
 		m.screen.columns, m.screen.rows = msg.Width, msg.Height
 	case tea.MouseClickMsg:
@@ -259,7 +262,7 @@ func (m *model) poll() tea.Cmd {
 func (m *model) end() {
 	r := m.follower.result
 	m.screen.status, m.screen.state = footer(r), outcome(r)
-	if r.State == stateAsking && m.follower.worker.answered(m.follower.turn) {
+	if r.State == Asking && m.follower.worker.answered(m.follower.turn) {
 		m.screen.status, m.screen.state, m.drawn = bold(green("✓ answered")), succeeded, nil
 	}
 }
@@ -267,13 +270,13 @@ func (m *model) end() {
 // outcome is what colours a turn that ended so, or still runs.
 func outcome(r result) state {
 	switch {
-	case r.State == stateRunning:
+	case r.State == Running:
 		return running
-	case r.State == stateAsking:
+	case r.State == Asking:
 		return asking
 	case r.OK:
 		return succeeded
-	case r.State == stateStopped:
+	case r.State == Stopped:
 		return stopped
 	}
 	return failed
@@ -320,11 +323,11 @@ func (m *model) message() string {
 		if call := t.current(); call != nil {
 			return m.screen.painter().step(call)
 		}
-	case r.State == stateStopped:
+	case r.State == Stopped:
 		return "stopped"
-	case r.State == stateAsking && m.screen.state == succeeded:
+	case r.State == Asking && m.screen.state == succeeded:
 		return "Answered"
-	case r.State == stateAsking:
+	case r.State == Asking:
 		return oneLine(ansi.Strip(inline(r.Question)), 160)
 	case !r.OK:
 		return oneLine(r.Reason, 160)

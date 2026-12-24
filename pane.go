@@ -7,10 +7,13 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+
+	"github.com/umayr/hench/internal/config"
+	"github.com/umayr/hench/internal/proc"
 )
 
 // opener is the command that opens a pane in the terminal the lead runs in.
-func (p paneConfig) opener() string {
+func opener(p config.Pane) string {
 	switch {
 	case p.Open != "auto":
 		return p.Open
@@ -26,8 +29,8 @@ func (p paneConfig) opener() string {
 
 // openPane shows a turn in a pane of its own, if there's a terminal to open one in.
 // It returns what the terminal calls the pane.
-func (c *config) openPane(w *worker) (string, error) {
-	open := c.Pane.opener()
+func openPane(c *config.Config, w *worker) (string, error) {
+	open := opener(c.Pane)
 	if open == "" {
 		return "", nil
 	}
@@ -35,8 +38,8 @@ func (c *config) openPane(w *worker) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	view := strings.Join([]string{quote(self), "_view", quote(w.dir), strconv.Itoa(w.Turn)}, " ")
-	command := strings.NewReplacer("{name}", quote(w.Name), "{cwd}", quote(w.Cwd), "{view}", view).Replace(open)
+	view := strings.Join([]string{proc.Quote(self), "_view", proc.Quote(w.dir), strconv.Itoa(w.Turn)}, " ")
+	command := strings.NewReplacer("{name}", proc.Quote(w.Name), "{cwd}", proc.Quote(w.Cwd), "{view}", view).Replace(open)
 	out, err := exec.Command("/bin/sh", "-c", command).Output()
 	var failed *exec.ExitError
 	if errors.As(err, &failed) && len(failed.Stderr) > 0 {
