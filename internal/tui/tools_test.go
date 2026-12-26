@@ -339,7 +339,7 @@ func TestListSaysWhatWorkersDo(t *testing.T) {
 
 func TestListCountsTokens(t *testing.T) {
 	b := browserOf(t)
-	rig.Matches(t, shownBy(b), `^  hench\n`)
+	rig.Equal(t, strings.Contains(shownBy(b), "Today"), false)
 	w := &worker.Worker{Name: "costly", Agent: "claude", Turn: 2, Cwd: "/w", Dir: filepath.Join(worker.Root(), "costly")}
 	_ = os.MkdirAll(w.Dir, 0o700)
 	_ = w.Save()
@@ -350,9 +350,10 @@ func TestListCountsTokens(t *testing.T) {
 	_ = os.Chtimes(w.Files(1).Result, long, long)
 	b.Update(refreshMsg{})
 	b.columns = 130
-	rig.Matches(t, shownBy(b), `(?s)^  hench +Today: 5050k tokens, 50% cached\n.*Summary +Tokens +Took.*costly .* 9\.1M +`)
+	rig.Matches(t, shownBy(b), `(?s)^    Worker .*Tokens +Took.*costly .* 9\.1M +.*Type to filter +Today: 5050k tokens, 50% cached   Enter open`)
 	b.columns = 45
 	rig.Equal(t, strings.Contains(shownBy(b), "Tokens"), false)
+	rig.Equal(t, strings.Contains(shownBy(b), "Today"), false)
 	for want, n := range map[string]int64{"950": 950, "120k": 119_600, "1.0M": 999_600, "9.9M": 9_940_000, "10M": 9_960_000, "214M": 214_000_000} {
 		rig.Equal(t, count(n), want)
 	}
@@ -370,9 +371,13 @@ func TestListStopsAndDeletesOnceConfirmed(t *testing.T) {
 	}
 	refresh := func() string { b.Update(refreshMsg{}); return shownBy(b) }
 	repo := r.Repo("app")
-	r.OK("hold", "start", "parser", "--worktree", "--cwd", repo)
-	// Before its agent runs, it can't note that it was stopped.
-	rig.Until(t, "the agent", func() bool { return disk.IsFile(filepath.Join(r.Dir, "agent-1")) })
+	r.OK("busy", "start", "parser", "--worktree", "--cwd", repo)
+	// Before its agent runs, it can't note that it was stopped. Before it says something, the
+	// next turn sends this brief again.
+	rig.Until(t, "the agent", func() bool {
+		log, _ := os.ReadFile(filepath.Join(r.Dir, "log-1.jsonl"))
+		return strings.Contains(string(log), "go test")
+	})
 	refresh()
 	press("ctrl+x")
 	rig.Matches(t, shownBy(b), `Stop parser\?.*y yes`)
@@ -386,6 +391,7 @@ func TestListStopsAndDeletesOnceConfirmed(t *testing.T) {
 	press("ctrl+x")
 	rig.Matches(t, shownBy(b), `Delete parser and its worktree\? Its transcript stays for 30d\.`)
 	r.OK("hold", "resume", "parser")
+	rig.Until(t, "the agent", func() bool { return disk.IsFile(filepath.Join(r.Dir, "agent-2")) })
 	rig.Matches(t, string(perform(t, press("y")).(noteMsg)), "parser is still running")
 	r.OK("", "stop", "parser")
 
@@ -400,7 +406,7 @@ func TestListStopsAndDeletesOnceConfirmed(t *testing.T) {
 	_ = os.Remove(filepath.Join(tree, "new"))
 	press("ctrl+x")
 	b.Update(perform(t, press("y")))
-	rig.Matches(t, shownBy(b), `(?s)parser +deleted.*Deleted parser\.`)
+	rig.Matches(t, shownBy(b), `(?s)parser +stopped.*Deleted parser\.`)
 	_, err := os.Stat(tree)
 	rig.Equal(t, os.IsNotExist(err), true)
 

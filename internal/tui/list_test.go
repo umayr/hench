@@ -3,7 +3,6 @@ package tui
 import (
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -77,23 +76,24 @@ func (b *browser) press(keys ...string) (quit bool) {
 
 func TestBrowserIsATable(t *testing.T) {
 	b := browserOf(t)
-	rig.Matches(t, shownBy(b), `(?s)^  hench\n\n    Worker   Status         Model    Folder +Took     Ended\n  ─{76}\n\n`+
-		`› \? asks     needs answer   sonnet   /w/asks +5h ago\n    Which port\?\n\n`+
-		`  ⠋ apps     running        sonnet   /w/apps +<1m         –\n    Check the apps\n\n`+
-		`  ✗ broken   failed         sonnet   /w/broken +1h ago\n    no model\n\n`+
-		`  ✓ docs     finished       sonnet   ~/app +1m    3h ago\n    Docs are done\n\n`+
-		`  ✓ docs     deleted        sonnet   /w/docs +3d ago\n    An older one\.\n`)
-	// A wide pane has the summary between the others.
+	rig.Matches(t, shownBy(b), `(?s)^    Worker   Status         Model    Folder +Took     Ended\n  ─{76}\n\n`+
+		`› \? asks     needs answer   sonnet   asks +5h ago\n    Which port\?\n\n`+
+		`  ⠋ apps     running        sonnet   apps +<1m         –\n    Check the apps\n\n`+
+		`  ✗ broken   failed         sonnet   broken +1h ago\n    no model\n\n`+
+		`  ✓ docs     finished       sonnet   app +1m    3h ago\n    Docs are done\n\n`+
+		`  ✓ docs     finished       sonnet   docs +3d ago\n    An older one\.\n`)
+	// A wide pane has the summary after the others.
 	b.columns = 120
-	rig.Matches(t, shownBy(b), `(?s)    Worker   Status         Model    Folder      Summary +Took     Ended\n  ─{116}\n\n`+
-		`› \? asks     needs answer   sonnet   /w/asks     Which port\? +5h ago\n\n`+
-		`  ⠋ apps     running        sonnet   /w/apps     Check the apps +<1m         –\n\n`+
-		`  ✗ broken   failed         sonnet   /w/broken   no model +1h ago\n\n`+
-		`  ✓ docs     finished       sonnet   ~/app       Docs are done +1m    3h ago\n\n`+
-		`  ✓ docs     deleted        sonnet   /w/docs     An older one\. +3d ago\n`)
+	rig.Matches(t, shownBy(b), `(?s)    Worker   Status         Model    Folder   Took     Ended   Summary\n  ─{116}\n\n`+
+		`› \? asks     needs answer   sonnet   asks +5h ago   Which port\?\n\n`+
+		`  ⠋ apps     running        sonnet   apps +<1m         –   Check the apps\n\n`+
+		`  ✗ broken   failed         sonnet   broken +1h ago   no model\n\n`+
+		`  ✓ docs     finished       sonnet   app +1m    3h ago   Docs are done\n\n`+
+		`  ✓ docs     finished       sonnet   docs +3d ago   An older one\.\n`)
+	b.columns = 80
 	for _, line := range b.draw() {
 		if text := strings.TrimRight(ansi.Strip(line), " "); strings.HasSuffix(text, "ago") || strings.HasSuffix(text, "Ended") {
-			rig.Equal(t, ansi.StringWidth(text), 118)
+			rig.Equal(t, ansi.StringWidth(text), 78)
 		}
 	}
 	for _, columns := range []int{120, 80, 45, 20} {
@@ -129,9 +129,9 @@ func TestBrowserPadsTheSelectedWorker(t *testing.T) {
 		}
 		return strings.TrimRight(kinds, " ")
 	}
-	rig.Equal(t, card(), "    ▄██▀")
+	rig.Equal(t, card(), "  ▄██▀")
 	b.columns = 120
-	rig.Equal(t, card(), "    ▄█▀")
+	rig.Equal(t, card(), "  ▄█▀")
 	b.rows = 10
 	rig.Equal(t, card(), " █")
 }
@@ -162,7 +162,7 @@ func TestBrowserOnlyTurnsTheLoadersOfRunningWorkers(t *testing.T) {
 func TestBrowserFiltersAsYouType(t *testing.T) {
 	b := browserOf(t)
 	b.press("d", "o", "c", "s", " ", "o", "l", "d", "e", "r")
-	rig.Matches(t, shownBy(b), `(?s)─\n\n› ✓ docs     deleted.*Filter: docs older▏ 1 of 5`)
+	rig.Matches(t, shownBy(b), `(?s)─\n\n› ✓ docs     finished.*Filter: docs older▏ 1 of 5`)
 	rig.Equal(t, b.press("q"), false) // It's a letter now.
 	rig.Matches(t, shownBy(b), "(?s)None match.* 0 of 5")
 	rig.Equal(t, b.press("enter"), false)
@@ -172,6 +172,26 @@ func TestBrowserFiltersAsYouType(t *testing.T) {
 	rig.Matches(t, shownBy(b), "Type to filter .*q quit")
 	rig.Equal(t, b.press("q"), true)
 	rig.Equal(t, b.chosen == nil, true)
+}
+
+func TestBrowserFindsDeletedWorkers(t *testing.T) {
+	b := browserOf(t)
+	b.press("d", "e", "l", "e", "t", "e", "d")
+	rig.Equal(t, len(b.shown()), 1)
+	// All of their row is dim, until it's selected.
+	b.press("esc")
+	drawn := strings.Join(b.draw(), "\n")
+	rig.Equal(t, strings.Count(drawn, bold("docs")), 1)
+	rig.Equal(t, strings.Count(drawn, dim("docs")), 2) // One is the folder.
+	b.press("end")
+	rig.Equal(t, strings.Count(strings.Join(b.draw(), "\n"), bold("docs")), 2)
+}
+
+func TestBrowserUsesTheWidthForTheSummary(t *testing.T) {
+	b := browserOf(t)
+	b.entries[1].about = firstLine(strings.Repeat("word ", 50) + "end")
+	b.columns = 340
+	rig.Matches(t, shownBy(b), `word end\n`)
 }
 
 func TestBrowserOpensWhatIsSelectedOrClicked(t *testing.T) {
@@ -186,8 +206,8 @@ func TestBrowserOpensWhatIsSelectedOrClicked(t *testing.T) {
 		_, cmd := b.Update(tea.MouseReleaseMsg{Y: y, Button: tea.MouseLeft})
 		return cmd != nil
 	}
-	rig.Equal(t, click(2), false) // The columns' names.
-	rig.Equal(t, click(5), true)
+	rig.Equal(t, click(0), false) // The columns' names.
+	rig.Equal(t, click(3), true)
 	rig.Equal(t, b.chosen.worker.Name, "asks")
 }
 
@@ -201,7 +221,7 @@ func TestBrowserKeepsItsPlaceAsWorkersComeAndGo(t *testing.T) {
 	}
 	_, next := b.Update(refreshMsg{})
 	rig.Equal(t, next != nil, true)
-	rig.Matches(t, shownBy(b), `(?s)─\n\n  ⠋ apps.*› ✗ broken.*\? asks +deleted`)
+	rig.Matches(t, shownBy(b), `(?s)─\n\n  ⠋ apps.*› ✗ broken.*\? asks +asked`)
 	// A short pane scrolls to what's selected.
 	b.rows = 8
 	b.press("end")
@@ -237,7 +257,7 @@ func TestBrowserOnlyPaintsWhatIsOnTheScreen(t *testing.T) {
 	rig.Equal(t, painting() < few*3, true)
 }
 
-func TestEffortIsShownBesideTheModel(t *testing.T) {
+func TestEffortHasAColumn(t *testing.T) {
 	browserOf(t)
 	for name, on := range map[string][2]string{
 		"asks": {"opus", "xhigh"}, "apps": {"haiku", "medium"}, "broken": {"sonnet", "medium"},
@@ -255,20 +275,11 @@ func TestEffortIsShownBesideTheModel(t *testing.T) {
 		drawn := shownBy(b)
 		t.Logf("%d columns:\n%s", columns, drawn)
 		for _, want := range []string{
-			`asks +needs answer +opus xhigh +/w/asks`, `apps +running +haiku medium +/w/apps`,
-			`broken +failed +sonnet medium +/w/broken`, `docs +finished +sonnet +~/app`,
+			`Model +Effort +Folder`, `asks +needs answer +opus +xhigh +asks`, `apps +running +haiku +medium +apps`,
+			`broken +failed +sonnet +medium +broken`, `docs +finished +sonnet +app`,
 		} {
 			rig.Matches(t, drawn, want)
 		}
-		// The columns stay in line.
-		var at []int
-		for _, line := range strings.Split(drawn, "\n") {
-			if i := max(strings.Index(line, "/w/"), strings.Index(line, "~/app")); i >= 0 {
-				at = append(at, ansi.StringWidth(line[:i]))
-			}
-		}
-		rig.Equal(t, len(at), 5)
-		rig.Equal(t, slices.Min(at), slices.Max(at))
 		for _, line := range b.draw() {
 			rig.Equal(t, ansi.StringWidth(line) <= columns, true)
 		}

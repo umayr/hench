@@ -69,7 +69,7 @@ A worker that can't go on without an answer ends its turn with a line that start
 
 ## Look back
 
-`hench` alone, in a terminal, lists the workers: those that need an answer, that run, and that ended. It says what each running one is doing, and for how long when that's a minute or more, and what each has used. A worker's effort is beside its model, such as `sonnet high`, there and in `hench list`, a view and its title. The total at the top is of the turns that ended today, as far as their workers or transcripts are still there.
+`hench` alone, in a terminal, lists the workers: those that need an answer, that run, and that ended. It says what each running one is doing, and for how long when that's a minute or more, and what each has used. Deleted workers come last and are dimmer. A worker's effort has a column of its own there, and is beside its model in `hench list`, a view and its title, such as `sonnet high`. The total at the bottom, when there's room, is of the turns that ended today, as far as their workers or transcripts are still there.
 
 Type to filter the list, press Enter to read a transcript, and `q` or Esc to go back. `?` shows these keys:
 
