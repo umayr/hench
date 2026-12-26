@@ -324,7 +324,7 @@ func (m *model) message() string {
 	switch {
 	case !m.follower.Ended:
 		if call := t.Current(); call != nil {
-			return m.screen.painter().step(call)
+			return m.screen.painter().step(call, 160)
 		}
 	case r.State == worker.Stopped:
 		return "stopped"
@@ -336,7 +336,7 @@ func (m *model) message() string {
 		return oneLine(r.Reason, 160)
 	}
 	if text := firstLine(t.LastMessage()); text != "" {
-		return text
+		return cut(text, 160)
 	}
 	if !m.follower.Ended {
 		return "Thinking"
@@ -344,10 +344,13 @@ func (m *model) message() string {
 	return ""
 }
 
+// aLine is as much of a line as a wide terminal has room for. What's drawn is cut to fit.
+const aLine = 400
+
 // firstLine is the first line of a message that says something, without its markdown.
 func firstLine(message string) string {
 	for line := range strings.Lines(message) {
-		if text := oneLine(ansi.Strip(inline(strings.TrimLeft(line, "# "))), 160); text != "" {
+		if text := oneLine(ansi.Strip(inline(strings.TrimLeft(line, "# "))), aLine); text != "" {
 			return text
 		}
 	}

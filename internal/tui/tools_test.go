@@ -350,7 +350,7 @@ func TestListCountsTokens(t *testing.T) {
 	_ = os.Chtimes(w.Files(1).Result, long, long)
 	b.Update(refreshMsg{})
 	b.columns = 130
-	rig.Matches(t, shownBy(b), `(?s)^  hench +Today: 5050k tokens, 50% cached\n.*Summary +Tokens +Took.*costly .* 9\.1M +`)
+	rig.Matches(t, shownBy(b), `(?s)^  hench +Today: 5050k tokens, 50% cached\n.*Tokens +Took.*costly .* 9\.1M +`)
 	b.columns = 45
 	rig.Equal(t, strings.Contains(shownBy(b), "Tokens"), false)
 	for want, n := range map[string]int64{"950": 950, "120k": 119_600, "1.0M": 999_600, "9.9M": 9_940_000, "10M": 9_960_000, "214M": 214_000_000} {
@@ -400,7 +400,7 @@ func TestListStopsAndDeletesOnceConfirmed(t *testing.T) {
 	_ = os.Remove(filepath.Join(tree, "new"))
 	press("ctrl+x")
 	b.Update(perform(t, press("y")))
-	rig.Matches(t, shownBy(b), `(?s)parser +deleted.*Deleted parser\.`)
+	rig.Matches(t, shownBy(b), `(?s)Deleted \(1\).*parser +stopped.*Deleted parser\.`)
 	_, err := os.Stat(tree)
 	rig.Equal(t, os.IsNotExist(err), true)
 

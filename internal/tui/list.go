@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -93,7 +94,10 @@ func (e *entry) follow(s *transcript.Watch) {
 		return time.Since(time.UnixMilli(at))
 	}
 	if call := s.Transcript.Current(); call != nil {
-		e.about = painter{cwd: e.worker.Cwd}.step(call)
+		e.about = painter{cwd: e.worker.Cwd}.step(call, aLine)
+		if _, command, found := strings.Cut(e.about, ": $ "); found && !strings.Contains(toolName(call.Name), ":") {
+			e.about = "$ " + command // That it's a shell goes without saying.
+		}
 		if d := since(s.Began[call]); d >= time.Minute {
 			e.since = "for " + rough(d)
 		}
@@ -107,8 +111,8 @@ func (e *entry) follow(s *transcript.Watch) {
 
 func (e *entry) status() string {
 	switch {
-	case e.deleted:
-		return "deleted" // The mark still says how it ended.
+	case e.state == transcript.Asking && e.deleted:
+		return "asked" // Nobody can answer it now.
 	case e.state == transcript.Asking:
 		return "needs answer"
 	case e.state == transcript.Running:
@@ -134,16 +138,18 @@ func (e *entry) rank() int {
 	return 2
 }
 
-// place is what a worker runs on, without Pi's provider and with its effort, and where.
+// place is what a worker runs on, without Pi's provider, and the name of the folder it's in.
 // A worktree, mostly by the worker's name, is just the repository.
 func place(w *worker.Worker) (model, folder string) {
 	model = w.Model[strings.LastIndexByte(w.Model, '/')+1:]
 	if model == "" {
 		model = w.Agent
 	}
-	home, _ := os.UserHomeDir()
-	folder, _, _ = strings.Cut(strings.Replace(w.Cwd, home, "~", 1), "/.worktree/")
-	return WithEffort(model, w.Effort), clean(folder)
+	folder, _, _ = strings.Cut(w.Cwd, "/.worktree/")
+	if home, _ := os.UserHomeDir(); folder == home {
+		return clean(model), "~"
+	}
+	return clean(model), clean(filepath.Base(folder))
 }
 
 // has says whether every word of a filter is somewhere in the entry.
@@ -151,7 +157,11 @@ func (e *entry) has(filter string) bool {
 	if filter == "" {
 		return true
 	}
-	all := strings.ToLower(strings.Join([]string{e.worker.Name, e.worker.Agent, e.worker.Model, e.worker.Effort, e.worker.Cwd, e.status(), e.about, e.task}, " "))
+	texts := []string{e.worker.Name, e.worker.Agent, e.worker.Model, e.worker.Effort, e.worker.Cwd, e.status(), e.about, e.task}
+	if e.deleted {
+		texts = append(texts, "deleted")
+	}
+	all := strings.ToLower(strings.Join(texts, " "))
 	for word := range strings.FieldsSeq(strings.ToLower(filter)) {
 		if !strings.Contains(all, word) {
 			return false
@@ -564,20 +574,21 @@ func (b *browser) open(e *entry) (tea.Model, tea.Cmd) {
 	return b, tea.Quit
 }
 
-// listed is a line of the list: the first or second of a worker, or empty.
+// listed is a line of the list: the first or second of a worker, a heading, or empty.
 type listed struct {
-	entry  *entry
-	second bool
+	entry   *entry
+	second  bool
+	heading string
 }
 
 // table is how wide each column is. One that isn't shown has no width: a pane that's too
 // narrow for the summary has it on a second line.
-type table struct{ name, status, model, folder, summary, tokens, took, ended int }
+type table struct{ name, status, model, effort, folder, tokens, took, ended, summary int }
 
 const (
 	gap        = "   "
 	leastAbout = 40
-	leastPlace = 8
+	leastPlace = len("Folder")
 	leastName  = 12
 )
 
@@ -599,12 +610,17 @@ func (b *browser) table() table {
 		}
 		t.name = min(24, max(t.name, ansi.StringWidth(e.worker.Name)))
 		t.status = max(t.status, len(e.status()))
-		// Room for the effort after a long model's name too.
 		t.model = min(24, max(t.model, ansi.StringWidth(e.model)))
-		t.folder = min(32, max(t.folder, ansi.StringWidth(e.folder)))
+		if e.worker.Effort != "" {
+			t.effort = min(12, max(t.effort, len("Effort"), ansi.StringWidth(clean(e.worker.Effort))))
+		}
+		t.folder = min(24, max(t.folder, ansi.StringWidth(e.folder)))
 	}
 	// The mark is before them and a margin after.
 	rest := b.columns - 4 - 2 - (t.name + t.status + t.model + t.folder + t.took + t.ended + 5*len(gap))
+	if t.effort > 0 {
+		rest -= t.effort + len(gap)
+	}
 	if tokens := t.tokens; tokens > 0 {
 		// They are the first to go, unless the summary has to anyway.
 		without := rest - len(gap)
@@ -621,6 +637,9 @@ func (b *browser) table() table {
 	if t.folder < leastPlace {
 		t.folder, t.took = t.folder+t.took+len(gap), 0
 	}
+	if t.folder < leastPlace && t.effort > 0 {
+		t.folder, t.effort = t.folder+t.effort+len(gap), 0
+	}
 	if t.folder < leastPlace {
 		t.name, t.folder = t.name+t.folder+len(gap), 0
 	}
@@ -631,8 +650,9 @@ func (b *browser) table() table {
 	return t
 }
 
-// row puts text in the columns. The times are on the right of theirs.
-func (t table) row(name, status, model, folder, summary, tokens, took, ended string) string {
+// row puts text in the columns. The numbers are on the right of theirs, and the summary
+// comes last: before them, a short one would leave them far from the rest.
+func (t table) row(name, status, model, effort, folder, tokens, took, ended, summary string) string {
 	var cells []string
 	for _, cell := range []struct {
 		text  string
@@ -640,8 +660,9 @@ func (t table) row(name, status, model, folder, summary, tokens, took, ended str
 		right bool
 	}{
 		{name, t.name, false}, {status, t.status, false}, {model, t.model, false},
-		{folder, t.folder, false}, {summary, t.summary, false},
+		{effort, t.effort, false}, {folder, t.folder, false},
 		{tokens, t.tokens, true}, {took, t.took, true}, {ended, t.ended, true},
+		{summary, t.summary, false},
 	} {
 		if cell.width == 0 {
 			continue
@@ -662,7 +683,14 @@ func (b *browser) lines(shown []*entry, t table) []listed {
 	if b.roomy() {
 		all = append(all, listed{})
 	}
-	for _, e := range shown {
+	deleted := slices.IndexFunc(shown, func(e *entry) bool { return e.deleted })
+	for n, e := range shown {
+		if n == deleted {
+			all = append(all, listed{heading: fmt.Sprintf("Deleted (%d)", len(shown)-n)})
+			if b.roomy() {
+				all = append(all, listed{})
+			}
+		}
 		all = append(all, listed{entry: e})
 		if t.summary == 0 {
 			all = append(all, listed{entry: e, second: true})
@@ -678,7 +706,9 @@ func (b *browser) lines(shown []*entry, t table) []listed {
 // again for each step of the wheel.
 func (b *browser) text(l listed, selected bool, t table) string {
 	e := l.entry
-	if e == nil {
+	if e == nil && l.heading != "" {
+		return "   " + bold(l.heading)
+	} else if e == nil {
 		return ""
 	}
 	summary, width := e.about, t.summary
@@ -694,7 +724,10 @@ func (b *browser) text(l listed, selected bool, t table) string {
 	if l.second {
 		return "   " + cut(summary, width)
 	}
-	tokens := ""
+	name, tokens := clean(e.worker.Name), "–"
+	if !e.deleted || selected {
+		name = bold(name)
+	}
 	if e.tokens > 0 {
 		tokens = count(e.tokens)
 	}
@@ -712,7 +745,7 @@ func (b *browser) text(l listed, selected bool, t table) string {
 		mark = spinner[b.frame%len(spinner)]
 	}
 	return " " + look.paint(mark) + " " +
-		t.row(bold(clean(e.worker.Name)), status, dim(e.model), dim(e.folder), summary, dim(tokens), dim(minutes(took)), dim(ended))
+		t.row(name, status, dim(e.model), dim(clean(e.worker.Effort)), dim(e.folder), dim(tokens), dim(minutes(took)), dim(ended), summary)
 }
 
 // card is a line of the selected worker, a column in from both sides. The padding is half
@@ -761,10 +794,13 @@ func (b *browser) draw() []string {
 			from, to = from-1, to+1
 		}
 		b.top = max(min(b.top, from), to-b.height())
+		if selected == shown[0] && to <= b.height() {
+			b.top = 0 // With the heading above it.
+		}
 	}
 	b.top = max(0, min(b.top, len(all)-b.height()))
 	b.loaders = b.loaders[:0]
-	drawn := []string{bold("    " + t.row("Worker", "Status", "Model", "Folder", "Summary", "Tokens", "Took", "Ended"))}
+	drawn := []string{bold("    " + t.row("Worker", "Status", "Model", "Effort", "Folder", "Tokens", "Took", "Ended", "Summary"))}
 	if b.roomy() {
 		rule := "  " + dim(strings.Repeat("─", max(0, b.columns-4)))
 		title := "  " + bold("hench")
@@ -784,7 +820,7 @@ func (b *browser) draw() []string {
 			if at >= from && at < to {
 				back = state
 				text = b.card(line, at == from, state, t)
-			} else if line.entry != nil {
+			} else if line.entry != nil || line.heading != "" {
 				text = " " + b.text(line, false, t)
 			}
 			if line.entry != nil && !line.second && line.entry.state == transcript.Running {

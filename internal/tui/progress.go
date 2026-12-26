@@ -54,7 +54,7 @@ func ProgressOf(w *worker.Worker) (Progress, error) {
 	}
 	p.TookMS, p.QuietMS = now-first, now-last
 	if current := t.Current(); current != nil {
-		p.Now = painter{cwd: w.Cwd}.step(current)
+		p.Now = painter{cwd: w.Cwd}.step(current, 160)
 		p.NowMS = now - seen.Began[current]
 	}
 	return p, nil
@@ -111,8 +111,8 @@ func count(n int64) string {
 }
 
 // step names a call and what it does.
-func (p painter) step(call *transcript.Item) string {
-	return oneLine(strings.TrimSuffix(toolName(call.Name)+": "+p.about(call), ": "), 160)
+func (p painter) step(call *transcript.Item, width int) string {
+	return oneLine(strings.TrimSuffix(toolName(call.Name)+": "+p.about(call), ": "), width)
 }
 
 // oneLine is text on one line, for a terminal or a list to show.
