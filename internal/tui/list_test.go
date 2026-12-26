@@ -76,7 +76,7 @@ func (b *browser) press(keys ...string) (quit bool) {
 
 func TestBrowserIsATable(t *testing.T) {
 	b := browserOf(t)
-	rig.Matches(t, shownBy(b), `(?s)^  hench\n\n    Worker   Status         Model    Folder +Took     Ended\n  ─{76}\n\n`+
+	rig.Matches(t, shownBy(b), `(?s)^    Worker   Status         Model    Folder +Took     Ended\n  ─{76}\n\n`+
 		`› \? asks     needs answer   sonnet   asks +5h ago\n    Which port\?\n\n`+
 		`  ⠋ apps     running        sonnet   apps +<1m         –\n    Check the apps\n\n`+
 		`  ✗ broken   failed         sonnet   broken +1h ago\n    no model\n\n`+
@@ -129,9 +129,9 @@ func TestBrowserPadsTheSelectedWorker(t *testing.T) {
 		}
 		return strings.TrimRight(kinds, " ")
 	}
-	rig.Equal(t, card(), "    ▄██▀")
+	rig.Equal(t, card(), "  ▄██▀")
 	b.columns = 120
-	rig.Equal(t, card(), "    ▄█▀")
+	rig.Equal(t, card(), "  ▄█▀")
 	b.rows = 10
 	rig.Equal(t, card(), " █")
 }
@@ -206,8 +206,8 @@ func TestBrowserOpensWhatIsSelectedOrClicked(t *testing.T) {
 		_, cmd := b.Update(tea.MouseReleaseMsg{Y: y, Button: tea.MouseLeft})
 		return cmd != nil
 	}
-	rig.Equal(t, click(2), false) // The columns' names.
-	rig.Equal(t, click(5), true)
+	rig.Equal(t, click(0), false) // The columns' names.
+	rig.Equal(t, click(3), true)
 	rig.Equal(t, b.chosen.worker.Name, "asks")
 }
 

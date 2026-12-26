@@ -348,10 +348,10 @@ func (b *browser) selectBy(step int) {
 // Like a transcript's, a short pane leaves out what only sets things apart.
 func (b *browser) roomy() bool { return b.rows >= 15 }
 
-// headRows are the title and the columns' names, which stay as the list scrolls.
+// headRows are the columns' names and a rule, which stay as the list scrolls.
 func (b *browser) headRows() int {
 	if b.roomy() {
-		return 4
+		return 2
 	}
 	return 1
 }
@@ -791,13 +791,7 @@ func (b *browser) draw() []string {
 	b.loaders = b.loaders[:0]
 	drawn := []string{bold("    " + t.row("Worker", "Status", "Model", "Effort", "Folder", "Tokens", "Took", "Ended", "Summary"))}
 	if b.roomy() {
-		rule := "  " + dim(strings.Repeat("─", max(0, b.columns-4)))
-		title := "  " + bold("hench")
-		if b.today.Input > 0 {
-			today := "Today: " + b.today.String()
-			title += strings.Repeat(" ", max(2, b.columns-9-len(today))) + dim(today)
-		}
-		drawn = []string{title, "", drawn[0], rule}
+		drawn = append(drawn, "  "+dim(strings.Repeat("─", max(0, b.columns-4))))
 	}
 	if b.help {
 		drawn = append(drawn, b.helpRows()...)
@@ -858,7 +852,8 @@ func (b *browser) helpRows() []string {
 	return rows
 }
 
-// footer is a bar like a transcript's: the filter or how to have one, and the keys.
+// footer is a bar like a transcript's: the filter or how to have one, what today's turns
+// used when there's room, and the keys.
 func (b *browser) footer(shown int) []string {
 	left, right := "  "+dim("Type to filter"), "Enter open · ? help · q quit"
 	if b.filter != "" {
@@ -871,6 +866,11 @@ func (b *browser) footer(shown int) []string {
 		left, right = "  "+bold(oneLine(b.note, 300)), "? help"
 	} else if b.help {
 		right = "? close help"
+	} else if b.today.Input > 0 {
+		today := "Today: " + b.today.String() + "   "
+		if b.columns-ansi.StringWidth(left+today+right)-2 > 2 {
+			right = today + right
+		}
 	}
 	if space := b.columns - ansi.StringWidth(left) - ansi.StringWidth(right) - 2; space > 0 {
 		left += strings.Repeat(" ", space) + dim(right)
