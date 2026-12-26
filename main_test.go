@@ -395,3 +395,18 @@ func TestBrowserNeedsATerminal(t *testing.T) {
 	r := rig.New(t)
 	rig.Matches(t, r.Run("", "browse").Err, "needs a terminal")
 }
+
+func TestEffortIsListedAndInTheJSON(t *testing.T) {
+	r := rig.New(t)
+	r.OK("one", "start", "parser", "--effort", "high")
+	r.OK("", "wait", "parser")
+	r.OK("one", "start", "other")
+	r.OK("", "wait", "other")
+	for name, want := range map[string]string{"parser": "high", "other": ""} {
+		for _, command := range []string{"wait", "report"} {
+			rig.Matches(t, r.OK("", command, name, "--json"), `"model":"sonnet","effort":"`+want+`"`)
+		}
+	}
+	rig.Matches(t, r.OK("", "list", "--json"), `"effort":"".*"effort":"high"`)
+	rig.Matches(t, r.OK("", "list"), `claude  sonnet  \S+\nparser .*claude  sonnet high  \S+`)
+}

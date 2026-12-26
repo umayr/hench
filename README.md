@@ -69,7 +69,7 @@ A worker that can't go on without an answer ends its turn with a line that start
 
 ## Look back
 
-`hench` alone, in a terminal, lists the workers: those that need an answer, that run, and that ended. It says what each running one is doing, and for how long when that's a minute or more, and what each has used. The total at the top is of the turns that ended today, as far as their workers or transcripts are still there.
+`hench` alone, in a terminal, lists the workers: those that need an answer, that run, and that ended. It says what each running one is doing, and for how long when that's a minute or more, and what each has used. A worker's effort is beside its model, such as `sonnet high`, there and in `hench list`, a view and its title. The total at the top is of the turns that ended today, as far as their workers or transcripts are still there.
 
 Type to filter the list, press Enter to read a transcript, and `q` or Esc to go back. `?` shows these keys:
 
@@ -142,7 +142,7 @@ background = "#f0f0f4"
 text = "#282a36"
 ```
 
-A view gives its terminal a title, such as `parser · haiku`, and says what the worker is doing, how its turn ended and the first line of its report. Rex shows these in its lists, with the icon of the agent, and marks a worker that needs an answer as blocked until it gets one. Other terminals ignore what they don't know.
+A view gives its terminal a title, such as `parser · haiku low`, and says what the worker is doing, how its turn ended and the first line of its report. Rex shows these in its lists, with the icon of the agent, and marks a worker that needs an answer as blocked until it gets one. Other terminals ignore what they don't know.
 
 After Rex restarts, it can bring the views back too, once you trust `hench` in its `init.lua`. A view you closed stays closed. A view stays open when its worker is deleted, but it can't come back after that.
 

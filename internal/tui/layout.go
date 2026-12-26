@@ -550,10 +550,20 @@ func layout(items []*transcript.Item, rowsOf func(*transcript.Item) []row) []row
 	return all
 }
 
+// WithEffort is a model's name, or what stands in for it, with a worker's effort beside
+// it. Without one it's the name alone: hench doesn't know what the agent does then.
+func WithEffort(name, effort string) string { return clean(strings.TrimSpace(name + " " + effort)) }
+
 func header(w *worker.Worker, turn int) string {
 	home, _ := os.UserHomeDir()
+	agent, model := w.Agent, w.Model
+	if model == "" {
+		agent = WithEffort(agent, w.Effort)
+	} else {
+		model = WithEffort(model, w.Effort)
+	}
 	parts := []string{}
-	for _, part := range []string{w.Agent, w.Model, strings.Replace(w.Cwd, home, "~", 1)} {
+	for _, part := range []string{agent, model, strings.Replace(w.Cwd, home, "~", 1)} {
 		if part != "" {
 			parts = append(parts, part)
 		}
@@ -570,7 +580,7 @@ func windowTitle(w *worker.Worker) string {
 	if model == "" {
 		model = w.Agent
 	}
-	return oneLine(w.Name+" · "+model, 80)
+	return oneLine(w.Name+" · "+WithEffort(model, w.Effort), 80)
 }
 
 // footer says how a turn ended.

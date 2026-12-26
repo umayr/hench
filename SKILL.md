@@ -35,6 +35,8 @@ It starts in `--cwd`, or the current folder. Give each worker that edits files a
 - `--agent pi` runs Pi. **Nothing checks its commands**, so give it only work you'd let run unattended.
 - Others are in the user's settings (`hench config`). They speak ACP. What they ask permission for is refused unless the settings allow it.
 
+Choose the effort for each job and pass `--effort`: `low` for simple, mechanical work, `medium` for most, `high` for hard or long jobs, `xhigh` only when `high` fell short. Pi's comes from its profile.
+
 `--light` leaves out all skills, and the user's hooks, plugins and MCP servers. It makes the prompt about 40% shorter, and that is sent again with every step, so use it whenever the work needs none of them. The user's own `CLAUDE.md` and the repository's `AGENTS.md` files still apply. ACP agents don't have it.
 
 `--schema FILE` makes the report JSON that matches a JSON Schema. A turn whose answer doesn't match has failed.
