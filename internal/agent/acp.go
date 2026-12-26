@@ -103,6 +103,8 @@ func (a acpAgent) run(ctx context.Context, t *turn) worker.Result {
 	}()
 
 	err = c.converse(ctx)
+	// The turn is over now, though the agent isn't: what stops it from here on is too late.
+	t.cut = context.Cause(ctx)
 	// The session is kept by the agent, so its process can go.
 	_ = in.Close()
 	_ = cmd.Process.Signal(syscall.SIGTERM)

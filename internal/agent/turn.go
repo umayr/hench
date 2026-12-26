@@ -37,6 +37,9 @@ type turn struct {
 	noise *regexp.Regexp
 	// The agent's commands, to end them if it can't. Only watchStop's goroutine looks.
 	family proc.Family
+	// Why the turn was cut off, or nil when the agent ended it. The context can't tell
+	// afterwards: it may be done only since the agent ended.
+	cut error
 
 	mu sync.Mutex // Guards the log.
 }
@@ -78,7 +81,7 @@ func Supervise(dir string, number int, version string) error {
 		r = worker.Result{Reason: err.Error()}
 	}
 	r.DurationMS = time.Since(began).Milliseconds()
-	t.judge(ctx, &r)
+	t.judge(&r)
 	if err := disk.WriteJSON(t.files.Result, r); err != nil {
 		return err
 	}
@@ -123,21 +126,25 @@ func (t *turn) work(ctx context.Context, settings *config.Config) (worker.Result
 	return a.run(ctx, t), nil
 }
 
-// judge says how the turn stands from what the agent made of it and why it was stopped,
+// judge says how the turn stands from what the agent made of it and why it was cut off,
 // if it was.
-func (t *turn) judge(ctx context.Context, r *worker.Result) {
+func (t *turn) judge(r *worker.Result) {
+	// An agent that's cut off may still say that all went well.
+	if t.cut != nil {
+		r.OK = false
+	}
 	if r.OK && t.Schema == nil {
 		r.Question = questionIn(r.Report)
 	}
 	switch {
+	case errors.Is(t.cut, errTooLong):
+		r.State, r.Reason = worker.Failed, "reached its limit of "+t.Limit
+	case t.cut != nil:
+		r.State, r.Reason = worker.Stopped, "stopped"
 	case r.Question != "":
 		r.OK, r.State, r.Reason = false, worker.Asking, "needs an answer"
 	case r.OK:
 		r.State, r.Reason = worker.Finished, "finished"
-	case errors.Is(context.Cause(ctx), errTooLong):
-		r.State, r.Reason = worker.Failed, "reached its limit of "+t.Limit
-	case ctx.Err() != nil:
-		r.State, r.Reason = worker.Stopped, "stopped"
 	default:
 		r.State = worker.Failed
 	}
@@ -242,9 +249,10 @@ func (t *turn) start(cmd *exec.Cmd) error {
 
 // watchStop asks for a stop with ask once ctx is done, and kills the agent
 // if that takes too long, then whatever it left in its group. Call the result when
-// it ended.
-func (t *turn) watchStop(ctx context.Context, cmd *exec.Cmd, ask func()) func() {
+// it ended: it gives why ctx was done, if the agent still ran then.
+func (t *turn) watchStop(ctx context.Context, cmd *exec.Cmd, ask func()) func() error {
 	ended, done := make(chan struct{}), make(chan struct{})
+	var cut error
 	go func() {
 		defer close(done)
 		look := time.NewTicker(proc.FamilyEvery)
@@ -256,6 +264,11 @@ func (t *turn) watchStop(ctx context.Context, cmd *exec.Cmd, ask func()) func() 
 			case <-look.C:
 				t.family.Look(cmd.Process.Pid)
 			case <-ctx.Done():
+				// Signal 0 only asks. It fails once the agent has been waited for, which
+				// may be before ended is closed: its output can stay open a while.
+				if cmd.Process.Signal(syscall.Signal(0)) == nil {
+					cut = context.Cause(ctx)
+				}
 				t.family.Look(cmd.Process.Pid)
 				waiting = false
 			}
@@ -267,9 +280,10 @@ func (t *turn) watchStop(ctx context.Context, cmd *exec.Cmd, ask func()) func() 
 		}
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	}()
-	return func() {
+	return func() error {
 		close(ended)
 		<-done
+		return cut
 	}
 }
 
@@ -297,7 +311,7 @@ func (t *turn) stream(ctx context.Context, cmd *exec.Cmd, stop syscall.Signal, r
 	}
 	ended := t.watchStop(ctx, cmd, func() { _ = cmd.Process.Signal(stop) })
 	err = cmd.Wait()
-	ended()
+	t.cut = ended()
 	lines.flush()
 	exit := exitStatus(cmd, err)
 	if exit != "" || ctx.Err() != nil {

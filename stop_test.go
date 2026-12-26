@@ -131,3 +131,40 @@ func TestTurnThatTakesTooLongIsStopped(t *testing.T) {
 	r.OK("", "stop", "again")
 	rig.Equal(t, r.Run("two", "start", "x", "--limit", "soon").Code, cli.ExitUsage)
 }
+
+// Claude says that all went well while a command it left runs on, and exits with 0 when
+// it's stopped then.
+func TestTurnThatWasCutOffIsNotFinished(t *testing.T) {
+	r := rig.New(t)
+	r.Write("bin/claude", `#!/bin/sh
+trap 'exit 0' INT
+printf '%s\n' '{"type":"result","subtype":"success","result":"half done\nQUESTION: go on?"}'
+echo up >&2
+while :; do sleep 0.1; done
+`)
+	r.OK("one", "start", "parser", "--limit", "3s")
+	got := r.Run("", "wait", "parser", "--for", "20s", "--json")
+	rig.Equal(t, got.Code, cli.ExitFailed)
+	rig.Matches(t, got.Out, `"ok":false,"state":"failed","reason":"reached its limit of 3s"`)
+	rig.Equal(t, strings.Contains(got.Out, `"question"`), false)
+	rig.Matches(t, r.Run("", "report", "parser").Out, "^half done")
+
+	r.OK("two", "resume", "parser", "--limit", "0")
+	rig.Until(t, "the agent", func() bool { return r.Read("state/hench/parser/errors-2.txt") != "" })
+	rig.Equal(t, r.OK("", "stop", "parser"), "parser: stopped\n")
+	rig.Matches(t, r.Run("", "report", "parser").Out, "^half done")
+}
+
+func TestStopAfterTheAgentEndedChangesNothing(t *testing.T) {
+	r := rig.New(t)
+	// What it leaves holds its output open, so hench isn't done when the agent is.
+	r.Write("bin/claude", `#!/bin/sh
+printf '%s\n' '{"type":"result","subtype":"success","result":"done"}'
+sleep 5 &
+`)
+	r.OK("one", "start", "parser")
+	rig.Until(t, "the agent's end", func() bool {
+		return r.Read("state/hench/parser/agent-1") != "" && proc.Recorded(filepath.Join(r.Dir, "agent-1")) == 0
+	})
+	rig.Equal(t, r.OK("", "stop", "parser"), "parser: finished\n")
+}
