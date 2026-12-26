@@ -417,23 +417,26 @@ func (c *ClaudeReader) outcome(exit string, schema bool) worker.Result {
 	return r
 }
 
-// compose makes the report of all that was said with nothing left running. Each
-// background command's end brings a result, and a late one may say next to nothing,
-// while one that comes as something runs only says that it's waiting. Without any
-// other, the report stays the last result.
+// compose makes the report of all that was said with nothing left running, and the last
+// thing said. Each background command's end brings a result, and a late one may say next
+// to nothing, while one that comes as something runs mostly says that it's waiting. The
+// last is kept even so: nothing comes after it to say the same again.
 func (c *ClaudeReader) compose(r *worker.Result) {
 	var parts []string
+	last := ""
 	for _, each := range c.results {
-		if !each.quiet || each.IsError || strings.TrimSpace(each.Result) == "" {
+		if each.IsError || strings.TrimSpace(each.Result) == "" {
 			continue
 		}
-		// A question that was answered, or gave way to another, doesn't count.
-		r.Last = each.Result
-		if !slices.Contains(parts, each.Result) {
-			parts = append(parts, each.Result)
+		last = each.Result
+		if each.quiet && !slices.Contains(parts, last) {
+			parts = append(parts, last)
 		}
 	}
-	if parts != nil {
-		r.Report = strings.Join(parts, "\n\n")
+	if last == "" {
+		return
 	}
+	// Once, at the end. A question that was answered, or gave way to another, doesn't count.
+	parts = slices.DeleteFunc(parts, func(part string) bool { return part == last })
+	r.Report, r.Last = strings.Join(append(parts, last), "\n\n"), last
 }

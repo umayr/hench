@@ -39,7 +39,7 @@ func TestWokenTurnReportsWhatItSaidWithNothingRunningAndEveryDenial(t *testing.T
 	result("noted")
 	result("the report")
 	r := reader.outcome("", false)
-	rig.Equal(t, fmt.Sprintf("%v %q %v", r.OK, r.Report, r.Denied), `true "the report\n\nnoted" [Bash]`)
+	rig.Equal(t, fmt.Sprintf("%v %q %v", r.OK, r.Report, r.Denied), `true "noted\n\nthe report" [Bash]`)
 	rig.Equal(t, r.Last, "the report")
 	rig.Equal(t, reader.outcome("exit 1", false).OK, false)
 	rig.Equal(t, (&ClaudeReader{}).outcome("exit 1", false).Reason, "no result, exit 1")
@@ -54,6 +54,23 @@ func TestWokenTurnReportsWhatItSaidWithNothingRunningAndEveryDenial(t *testing.T
 	result("first")
 	result("second")
 	rig.Equal(t, reader.outcome("", false).Report, "second")
+}
+
+func TestLastMessageIsKeptThoughSomethingStillRuns(t *testing.T) {
+	reader := &ClaudeReader{Emit: func(acp.Update) {}}
+	say := func(event rig.Object) { reader.Read(acp.Raw(event)) }
+	say(rig.Object{"type": "result", "subtype": "success", "result": "the report"})
+	started := rig.Answered("1", "started")
+	started["tool_use_result"] = rig.Object{"backgroundTaskId": "a"}
+	say(started)
+	say(rig.Object{"type": "result", "subtype": "success", "result": "waiting"})
+	say(rig.Object{"type": "result", "subtype": "success", "result": "QUESTION: which?"})
+	say(rig.Object{"type": "result", "subtype": "success", "result": ""})
+	r := reader.outcome("", false)
+	rig.Equal(t, r.Report, "the report\n\nQUESTION: which?")
+	(&turn{Worker: &worker.Worker{}}).judge(&r)
+	rig.Equal(t, r.State, worker.Asking)
+	rig.Equal(t, r.Question, "which?")
 }
 
 func TestOnlyTheLastPartOfAReportAsks(t *testing.T) {
