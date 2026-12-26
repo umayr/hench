@@ -65,7 +65,7 @@ A worker that can't go on without an answer ends its turn with a line that start
 
 `hench heavy go test ./...` runs a command once fewer than two such commands run (`heavy` in the settings), counting every session and worker, and at low priority. Each worker is told, with its first brief, to put it in front of builds and tests: several that test at once can bring a machine to its knees. It doesn't go before a command with a queue of its own, such as one that runs on another machine.
 
-`hench wait a b --any` returns when the first ends. `hench stop a b` stops both at the same time, or neither when a name is unknown. `hench status` sums up what a worker is doing, or every running one when given no name, and the report's footer the tokens its turn used.
+`hench wait a b --any` returns when the first ends. When `wait` gives up on a worker that has been silent for a minute, it says for how long and in what, so wait in steps, such as `--for 10m`. A long test is silent too: look with `status` before you stop anything. `hench status` sums up what a worker is doing, or every running one when given no name, and the report's footer the tokens its turn used. `hench stop a b` stops both at the same time, or neither when a name is unknown.
 
 ## Look back
 

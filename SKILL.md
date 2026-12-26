@@ -43,7 +43,7 @@ Choose the effort for each job and pass `--effort`: `low` for simple, mechanical
 
 ## While it runs
 
-- Wait with `hench wait NAME... --for DURATION`, never with `sleep` or a loop. With `--any` it returns as soon as one of them has ended. Run it in the background if you can be told when it ends.
+- Wait with `hench wait NAME... --for DURATION`, never with `sleep` or a loop. With `--any` it returns as soon as one of them has ended. Run it in the background if you can be told when it ends. It says when a running worker has gone quiet, so wait in steps, such as `--for 10m`, and look with `status` before stopping anything, since a long test is silent too.
 - `hench status NAME...` says in a few lines what a worker is doing: how many calls, the current one and for how long, its last message. Without a name it covers all that are running. Use it, not the log, to see whether one is stuck.
 - `hench list` shows every worker and its state. `--json` works on `wait`, `status`, `report` and `list`.
 - Start one you won't watch with `--limit 1h`, or as long as the work may need. A turn that takes longer is stopped and has failed; `resume` goes on with it.
