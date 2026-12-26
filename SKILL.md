@@ -49,7 +49,7 @@ Choose the effort for each job and pass `--effort`: `low` for simple, mechanical
 - Start one you won't watch with `--limit 1h`, or as long as the work may need. A turn that takes longer is stopped and has failed; `resume` goes on with it.
 - For Claude, `--budget USD` does the same for what a turn spends, at API list prices. `resume --budget 0` removes it.
 - `hench heavy CMD…` runs a build, test suite or browser run once few enough of them run, in all sessions together. Workers are told to use it, so the brief needn't say so; use it for your own too. The wait counts towards your command's timeout. Leave it off what has a queue of its own, such as work sent to another machine.
-- `hench stop NAME` stops one. `hench resume` picks its session up again.
+- `hench stop NAME...` stops workers, all at once. `hench resume` picks a session up again.
 - A worker is one session: `resume` works only once its turn has ended, and keeps what it learned. `resume NAME --model MODEL` goes on with another model, such as a stronger one when it struggles. If a turn ended before the agent did anything, its brief is sent again with your message.
 
 ## When it asks

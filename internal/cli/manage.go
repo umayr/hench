@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"sync"
 
 	"github.com/umayr/hench/internal/config"
 	"github.com/umayr/hench/internal/tui"
@@ -39,23 +40,42 @@ func loadEach(names []string) ([]*worker.Worker, error) {
 }
 
 type stopCmd struct {
-	Name string `arg:""`
+	Names []string `arg:"" name:"name"`
 }
 
 func (s stopCmd) Run(p printer) error {
-	w, err := worker.Load(s.Name)
+	// All are read first: nothing is stopped when a name is unknown.
+	all, err := loadEach(s.Names)
 	if err != nil {
 		return err
 	}
+	// At once, since each may take a while to end.
+	results := make([]worker.Result, len(all))
+	errs := make([]error, len(all))
+	var done sync.WaitGroup
+	for i, w := range all {
+		done.Go(func() { results[i], errs[i] = stop(w) })
+	}
+	done.Wait()
+	var failed error
+	for i, w := range all {
+		if errs[i] != nil {
+			p.complain("%v", errs[i])
+			failed = exitError(ExitFailed)
+			continue
+		}
+		p.printf("%s: %s\n", w.Name, results[i].Reason)
+	}
+	return failed
+}
+
+// stop ends what still runs of a worker's turn and says how the turn ended.
+func stop(w *worker.Worker) (worker.Result, error) {
 	r, err := w.Status(w.Turn)
 	if busy, failed := w.Busy(); err == nil && failed == nil && busy {
 		r, err = w.Interrupt()
 	}
-	if err != nil {
-		return err
-	}
-	p.printf("%s: %s\n", w.Name, r.Reason)
-	return nil
+	return r, err
 }
 
 type rmCmd struct {
