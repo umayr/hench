@@ -160,6 +160,8 @@ They are in `~/.local/state/hench/NAME` (or under `$XDG_STATE_HOME`), numbered b
 
 A turn is over when the agent exits. An ACP agent stays, so its turn is over once it has been idle for three seconds with nothing left in the background. An agent that has only ACP version 1 can't say what is in the background, so a command it leaves there is cut off; hench notes that in the log.
 
+Claude says something each time the end of a background command wakes it. Its report is all it said at the end of a turn while nothing ran in the background, so that a late "noted" doesn't replace it.
+
 Waiting and watching start no programs: macOS checks each one that starts, and a few panes polling with `ps` once slowed a whole Mac.
 
 ## What it costs

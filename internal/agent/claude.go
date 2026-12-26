@@ -209,6 +209,8 @@ type claudeResult struct {
 	Denials []struct {
 		Tool string `json:"tool_name"`
 	} `json:"permission_denials"`
+	// Whether no background command ran when it came.
+	quiet bool
 }
 
 type claudeEvent struct {
@@ -263,6 +265,7 @@ func (c *ClaudeReader) Read(line []byte) {
 		if json.Unmarshal(line, &r) != nil {
 			return
 		}
+		r.quiet = len(c.background) == 0
 		c.results = append(c.results, r)
 		reason := r.StopReason
 		if reason == "" {
@@ -418,5 +421,29 @@ func (c *ClaudeReader) outcome(exit string, schema bool) worker.Result {
 	default:
 		r.OK = true
 	}
+	if !schema && !last.IsError {
+		c.compose(&r)
+	}
 	return r
+}
+
+// compose makes the report of all that was said with nothing left running. Each
+// background command's end brings a result, and a late one may say next to nothing,
+// while one that comes as something runs only says that it's waiting. Without any
+// other, the report stays the last result.
+func (c *ClaudeReader) compose(r *worker.Result) {
+	var parts []string
+	for _, each := range c.results {
+		if !each.quiet || each.IsError || strings.TrimSpace(each.Result) == "" {
+			continue
+		}
+		// A question that was answered, or gave way to another, doesn't count.
+		r.Last = each.Result
+		if !slices.Contains(parts, each.Result) {
+			parts = append(parts, each.Result)
+		}
+	}
+	if parts != nil {
+		r.Report = strings.Join(parts, "\n\n")
+	}
 }

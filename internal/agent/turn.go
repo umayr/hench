@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -134,7 +135,7 @@ func (t *turn) judge(r *worker.Result) {
 		r.OK = false
 	}
 	if r.OK && t.Schema == nil {
-		r.Question = questionIn(r.Report)
+		r.Question = questionIn(cmp.Or(r.Last, r.Report))
 	}
 	switch {
 	case errors.Is(t.cut, errTooLong):

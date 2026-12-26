@@ -38,7 +38,7 @@ type cli struct {
 	Start  startCmd  `cmd:"" help:"Start a worker on the brief on standard input."`
 	Wait   waitCmd   `cmd:"" help:"Wait for a worker's turn to end. Exits with 0 when it finished, 1 when it failed, 3 when it needs an answer, 124 when it's still running."`
 	Status statusCmd `cmd:"" help:"Say in a few lines what workers are doing: tool calls, the current one, the last message."`
-	Report reportCmd `cmd:"" help:"Print a worker's last message, or its JSON when it has a schema."`
+	Report reportCmd `cmd:"" help:"Print a worker's report, or its JSON when it has a schema."`
 	Resume resumeCmd `cmd:"" help:"Send a worker whose turn ended the message on standard input, such as the answer to its question."`
 	Attach attachCmd `cmd:"" help:"Watch a worker in this terminal."`
 	Stop   stopCmd   `cmd:"" help:"Stop a worker. It can still be resumed."`

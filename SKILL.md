@@ -14,7 +14,7 @@ Use it for work that needs its own checkout, takes more than a few minutes, shou
 ```sh
 hench start parser --worktree --cwd ~/Code/app < brief.md
 hench wait parser --for 30m     # 0 finished, 1 failed, 3 needs an answer, 124 still running
-hench report parser             # its last message
+hench report parser             # what it reported at the end
 hench resume parser <<< 'The empty-input test is missing. Add it.'
 hench rm parser                 # once its work is merged and you no longer need its logs
 ```
