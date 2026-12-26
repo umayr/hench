@@ -53,13 +53,9 @@ func (c waitCmd) Run(p printer) error {
 			return usageError("--for: " + err.Error())
 		}
 	}
-	var all []*worker.Worker
-	for _, name := range c.Names {
-		w, err := worker.Load(name)
-		if err != nil {
-			return err
-		}
-		all = append(all, w)
+	all, err := loadEach(c.Names)
+	if err != nil {
+		return err
 	}
 	results, err := worker.Settle(all, limit, c.Any)
 	if err != nil {

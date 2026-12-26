@@ -20,6 +20,24 @@ func (a attachCmd) Run(c *config.Config, p printer) error {
 	return tui.Show(p.out, w, 1, w.Turn, c)
 }
 
+// loadEach reads the workers of those names, each once, however often it's named. A disk
+// that ignores case loads "A" as "a" too, so it's their own names that are compared.
+func loadEach(names []string) ([]*worker.Worker, error) {
+	var all []*worker.Worker
+	seen := map[string]bool{}
+	for _, name := range names {
+		w, err := worker.Load(name)
+		if err != nil {
+			return nil, err
+		}
+		if !seen[w.Name] {
+			seen[w.Name] = true
+			all = append(all, w)
+		}
+	}
+	return all, nil
+}
+
 type stopCmd struct {
 	Name string `arg:""`
 }
@@ -47,18 +65,16 @@ type rmCmd struct {
 }
 
 func (c rmCmd) Run(settings *config.Config, p printer) error {
-	var all []*worker.Worker
-	for _, name := range c.Names {
-		w, err := worker.Load(name)
-		if err != nil {
-			return err
-		}
+	all, err := loadEach(c.Names)
+	if err != nil {
+		return err
+	}
+	for _, w := range all {
 		if busy, err := w.Busy(); err != nil {
 			return err
 		} else if busy {
-			return fmt.Errorf("%s is still running; nothing was deleted", name)
+			return fmt.Errorf("%s is still running; nothing was deleted", w.Name)
 		}
-		all = append(all, w)
 	}
 	if !c.KeepWorktree {
 		if err := worker.CheckUnsaved(all, c.Ignored); err != nil {
