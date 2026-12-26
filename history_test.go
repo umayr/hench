@@ -57,6 +57,25 @@ func TestDeletedWorkersGoToTheHistoryWhenItIsOn(t *testing.T) {
 	rig.Matches(t, r.OK("", "list"), "^parser")
 }
 
+func TestANameGivenTwiceCountsOnce(t *testing.T) {
+	r := rig.New(t)
+	r.Config("history = '30d'\n")
+	for _, name := range []string{"a", "b"} {
+		r.OK("one", "start", name)
+		r.OK("", "wait", name)
+	}
+	// A disk that ignores case has another name for the same worker.
+	again := "a"
+	if _, err := os.Stat(filepath.Join(r.Root, "state/hench/A")); err == nil {
+		again = "A"
+	}
+	rig.Equal(t, r.OK("", "wait", "b", "a", "b", again), "b: finished\na: finished\n")
+	rig.Matches(t, r.OK("", "wait", "a", again, "--json"), `^\{"name":"a"`)
+	rig.Matches(t, r.Run("", "rm", "a", "a", "nobody").Err, "no worker named nobody")
+	rig.Equal(t, r.OK("", "rm", "b", "a", "b", again), "b: deleted\na: deleted\n")
+	rig.Equal(t, len(r.History()), 2)
+}
+
 func TestOldWorkersGoToTheHistoryToo(t *testing.T) {
 	r := rig.New(t)
 	r.Config("history = '30d'\nkeep_logs = '0s'\n")

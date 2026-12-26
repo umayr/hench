@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"sync"
 
 	"github.com/umayr/hench/internal/config"
 	"github.com/umayr/hench/internal/tui"
@@ -20,24 +21,61 @@ func (a attachCmd) Run(c *config.Config, p printer) error {
 	return tui.Show(p.out, w, 1, w.Turn, c)
 }
 
+// loadEach reads the workers of those names, each once, however often it's named. A disk
+// that ignores case loads "A" as "a" too, so it's their own names that are compared.
+func loadEach(names []string) ([]*worker.Worker, error) {
+	var all []*worker.Worker
+	seen := map[string]bool{}
+	for _, name := range names {
+		w, err := worker.Load(name)
+		if err != nil {
+			return nil, err
+		}
+		if !seen[w.Name] {
+			seen[w.Name] = true
+			all = append(all, w)
+		}
+	}
+	return all, nil
+}
+
 type stopCmd struct {
-	Name string `arg:""`
+	Names []string `arg:"" name:"name"`
 }
 
 func (s stopCmd) Run(p printer) error {
-	w, err := worker.Load(s.Name)
+	// All are read first: nothing is stopped when a name is unknown.
+	all, err := loadEach(s.Names)
 	if err != nil {
 		return err
 	}
+	// At once, since each may take a while to end.
+	results := make([]worker.Result, len(all))
+	errs := make([]error, len(all))
+	var done sync.WaitGroup
+	for i, w := range all {
+		done.Go(func() { results[i], errs[i] = stop(w) })
+	}
+	done.Wait()
+	var failed error
+	for i, w := range all {
+		if errs[i] != nil {
+			p.complain("%v", errs[i])
+			failed = exitError(ExitFailed)
+			continue
+		}
+		p.printf("%s: %s\n", w.Name, results[i].Reason)
+	}
+	return failed
+}
+
+// stop ends what still runs of a worker's turn and says how the turn ended.
+func stop(w *worker.Worker) (worker.Result, error) {
 	r, err := w.Status(w.Turn)
 	if busy, failed := w.Busy(); err == nil && failed == nil && busy {
 		r, err = w.Interrupt()
 	}
-	if err != nil {
-		return err
-	}
-	p.printf("%s: %s\n", w.Name, r.Reason)
-	return nil
+	return r, err
 }
 
 type rmCmd struct {
@@ -47,18 +85,16 @@ type rmCmd struct {
 }
 
 func (c rmCmd) Run(settings *config.Config, p printer) error {
-	var all []*worker.Worker
-	for _, name := range c.Names {
-		w, err := worker.Load(name)
-		if err != nil {
-			return err
-		}
+	all, err := loadEach(c.Names)
+	if err != nil {
+		return err
+	}
+	for _, w := range all {
 		if busy, err := w.Busy(); err != nil {
 			return err
 		} else if busy {
-			return fmt.Errorf("%s is still running; nothing was deleted", name)
+			return fmt.Errorf("%s is still running; nothing was deleted", w.Name)
 		}
-		all = append(all, w)
 	}
 	if !c.KeepWorktree {
 		if err := worker.CheckUnsaved(all, c.Ignored); err != nil {

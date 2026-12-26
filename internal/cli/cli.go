@@ -41,7 +41,7 @@ type cli struct {
 	Report reportCmd `cmd:"" help:"Print a worker's report, or its JSON when it has a schema."`
 	Resume resumeCmd `cmd:"" help:"Send a worker whose turn ended the message on standard input, such as the answer to its question."`
 	Attach attachCmd `cmd:"" help:"Watch a worker in this terminal."`
-	Stop   stopCmd   `cmd:"" help:"Stop a worker. It can still be resumed."`
+	Stop   stopCmd   `cmd:"" help:"Stop workers. They can still be resumed."`
 	List   listCmd   `cmd:"" help:"List the workers."`
 	Browse browseCmd `cmd:"" help:"Look through the workers and their transcripts. In a terminal, hench alone does this too."`
 	Rm     rmCmd     `cmd:"" help:"Delete workers that aren't running, with their logs and reports."`

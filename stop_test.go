@@ -41,6 +41,46 @@ func TestRunningWorkerCannotBeResumedOrRemovedUntilStopped(t *testing.T) {
 	rig.Matches(t, r.Run("", "rm", "nobody").Err, "no worker named")
 }
 
+func TestStopTakesSeveralNames(t *testing.T) {
+	r := rig.New(t)
+	// Told to stop, each waits for the other to be told too, so one that's stopped
+	// after the other never sees both.
+	r.Write("bin/claude", `#!/bin/sh
+trap 'touch "$HOME/told-$$"; while [ $(ls "$HOME"/told-* | wc -l) -lt 2 ]; do sleep 0.1; done; touch "$HOME/together-$$"; exit 0' INT
+echo up >&2
+while :; do sleep 0.1; done
+`)
+	r.OK("one", "start", "parser")
+	r.OK("one", "start", "lexer")
+	rig.Until(t, "the agents", func() bool {
+		return r.Read("state/hench/parser/errors-1.txt") != "" && r.Read("state/hench/lexer/errors-1.txt") != ""
+	})
+
+	got := r.Run("", "stop", "parser", "nobody", "lexer")
+	rig.Equal(t, got.Code, cli.ExitFailed)
+	rig.Equal(t, got.Out, "")
+	rig.Matches(t, got.Err, "no worker named nobody")
+	rig.Equal(t, r.Run("", "wait", "parser", "lexer", "--for", "500ms").Code, cli.ExitRunning)
+
+	rig.Equal(t, r.OK("", "stop", "parser", "lexer", "parser"), "parser: stopped\nlexer: stopped\n")
+	together, err := filepath.Glob(filepath.Join(r.Root, "together-*"))
+	rig.Equal(t, err, nil)
+	rig.Equal(t, len(together), 2)
+}
+
+func TestStopSaysWhatItCannotStopAndGoesOn(t *testing.T) {
+	r := rig.New(t)
+	for _, name := range []string{"parser", "broken", "lexer"} {
+		r.OK("one", "start", name)
+		r.OK("", "wait", name)
+	}
+	r.Write("state/hench/broken/result-1.json", "not JSON")
+	got := r.Run("", "stop", "parser", "broken", "lexer")
+	rig.Equal(t, got.Code, cli.ExitFailed)
+	rig.Equal(t, got.Out, "parser: finished\nlexer: finished\n")
+	rig.Matches(t, got.Err, "broken/result-1.json")
+}
+
 func TestStopKillsAnAgentThatDoesNotListen(t *testing.T) {
 	if testing.Short() {
 		t.Skip("takes as long as an agent is given to stop")
@@ -142,10 +182,21 @@ printf '%s\n' '{"type":"result","subtype":"success","result":"half done\nQUESTIO
 echo up >&2
 while :; do sleep 0.1; done
 `)
-	r.OK("one", "start", "parser", "--limit", "3s")
-	got := r.Run("", "wait", "parser", "--for", "20s", "--json")
+	// The limit counts from the turn's start, and on a busy machine the agent may take
+	// longer than that to get going. Such a try shows nothing, so the next gets longer.
+	var got rig.Ran
+	var limit string
+	for seconds := 3; ; seconds *= 2 {
+		limit = fmt.Sprintf("%ds", seconds)
+		r.OK("one", "start", "parser", "--limit", limit)
+		got = r.Run("", "wait", "parser", "--for", "40s", "--json")
+		if strings.Contains(r.Read("state/hench/parser/errors-1.txt"), "up\n") || seconds >= 24 {
+			break
+		}
+		r.OK("", "rm", "parser")
+	}
 	rig.Equal(t, got.Code, cli.ExitFailed)
-	rig.Matches(t, got.Out, `"ok":false,"state":"failed","reason":"reached its limit of 3s"`)
+	rig.Matches(t, got.Out, `"ok":false,"state":"failed","reason":"reached its limit of `+limit+`"`)
 	rig.Equal(t, strings.Contains(got.Out, `"question"`), false)
 	rig.Matches(t, r.Run("", "report", "parser").Out, "^half done")
 
