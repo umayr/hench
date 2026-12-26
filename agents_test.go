@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -160,17 +159,30 @@ func TestLightWorkerKeepsTheRules(t *testing.T) {
 	r.OK("one", "start", "full")
 	r.OK("", "wait", "full")
 	calls := r.Calls()
+	agents := `"pluginConfigs":{"cc-plugin-agents-md@builtin":{"options":{"instructionFiles":"claude-md-and-agents-md"}}}}`
+	excludes := `"claudeMdExcludes":["` + r.Root + `/CLAUDE.md","` + r.Root + `/rules/**"],`
 	for _, call := range calls[:2] {
-		rig.Equal(t, call.After("--settings"), `{"autoMode":{"deny":["x"]},"permissions":{"deny":["y"]},"sandbox":{"enabled":true}}`)
+		rig.Equal(t, call.After("--settings"), `{"autoMode":{"deny":["x"]},"permissions":{"deny":["y"]},"sandbox":{"enabled":true},`+excludes+agents)
 		rig.Equal(t, slices.Contains(call.Env, "TOKEN=secret"), true)
 		rig.Equal(t, strings.Contains(strings.Join(call.Args, " "), "secret"), false)
 		rules := r.Read(strings.TrimPrefix(call.After("--append-system-prompt-file"), r.Root))
-		rig.Matches(t, rules, `(?s)my own rules.*my style.*Instructions from \S+/AGENTS.md:\n\nrules`)
+		// The user's own only: Claude reads every AGENTS.md itself.
+		rig.Equal(t, rules, "Instructions from "+r.Root+"/CLAUDE.md:\n\nmy own rules\n\nInstructions from "+r.Root+"/rules/style.md:\n\nmy style\n\n")
 		rig.Equal(t, slices.Contains(call.Args, "--strict-mcp-config"), true)
 	}
+	// A full worker reads all of them, and only has to be told to.
+	rig.Equal(t, calls[2].After("--settings"), "{"+agents)
 	rig.Equal(t, slices.Contains(calls[2].Args, "--setting-sources"), false)
-	// Claude reads the user's own itself then, but not AGENTS.md.
-	rig.Equal(t, r.Read("state/hench/full/rules.md"), "Instructions from "+filepath.Join(r.Root, "AGENTS.md")+":\n\nrules\n\n")
+	rig.Equal(t, slices.Contains(calls[2].Args, "--append-system-prompt-file"), false)
+	for _, call := range calls {
+		settings := 0
+		for _, arg := range call.Args {
+			if arg == "--settings" {
+				settings++
+			}
+		}
+		rig.Equal(t, settings, 1)
+	}
 	r.Config("[agents.claude]\nlight = true\n")
 	for name, flags := range map[string][]string{"set": nil, "unset": {"--no-light"}} {
 		r.OK("one", append([]string{"start", name}, flags...)...)

@@ -59,12 +59,13 @@ func (c claudeAgent) args(w *worker.Worker, fresh bool) ([]string, error) {
 	if w.Budget != "" {
 		args = append(args, "--max-budget-usd", w.Budget)
 	}
+	settings, err := claudeSettings(w.Light)
+	if err != nil {
+		return nil, err
+	}
+	args = append(args, "--settings", settings)
 	if w.Light {
-		light, err := claudeLight()
-		if err != nil {
-			return nil, err
-		}
-		args = append(args, light...)
+		args = append(args, "--setting-sources", "project,local", "--strict-mcp-config")
 	}
 	rules, err := claudeRules(w)
 	return append(args, rules...), err
@@ -80,19 +81,29 @@ const (
 		"SavePlugin,ScheduleWakeup,SendMessage,SendToProject,SendToProjectContext,Workflow"
 )
 
-// claudeLight leaves out the user's hooks, plugins and MCP servers, which cost
-// tokens in every worker, but keeps the rules on what it may do.
-func claudeLight() ([]string, error) {
+// claudeSettings is a worker's --settings. It has Claude read the AGENTS.md files as well
+// as the CLAUDE.md ones, rather than either.
+//
+// A light worker is started without the user's hooks, plugins and MCP servers, which cost
+// tokens in every worker, so the rules on what it may do are given here. The user's own
+// CLAUDE.md and rules are excluded: hench adds them, and Claude would read them again in
+// a folder below the home folder, as project files.
+func claudeSettings(light bool) (string, error) {
 	var settings struct {
 		AutoMode    json.RawMessage `json:"autoMode,omitempty"`
 		Permissions json.RawMessage `json:"permissions,omitempty"`
 		Sandbox     json.RawMessage `json:"sandbox,omitempty"`
+		Excludes    []string        `json:"claudeMdExcludes,omitempty"`
+		Plugins     json.RawMessage `json:"pluginConfigs"`
 	}
-	if err := disk.ReadJSON(filepath.Join(claudeHome(), "settings.json"), &settings); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
+	if light {
+		if err := disk.ReadJSON(filepath.Join(claudeHome(), "settings.json"), &settings); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+		settings.Excludes = []string{filepath.Join(claudeHome(), "CLAUDE.md"), filepath.Join(claudeHome(), "rules/**")}
 	}
-	args := []string{"--setting-sources", "project,local", "--strict-mcp-config", "--settings", string(acp.Raw(settings))}
-	return args, nil
+	settings.Plugins = json.RawMessage(`{"cc-plugin-agents-md@builtin":{"options":{"instructionFiles":"claude-md-and-agents-md"}}}`)
+	return string(acp.Raw(settings)), nil
 }
 
 // claudeEnv is the environment with the variables from the user's settings, which a
@@ -109,14 +120,14 @@ func claudeEnv() ([]string, error) {
 	return env, nil
 }
 
-// claudeRules gives Claude the instructions it doesn't read itself: the AGENTS.md
-// files, and the user's own CLAUDE.md when the worker is light.
+// claudeRules gives a light worker the user's own CLAUDE.md and rules, which it doesn't
+// read itself.
 func claudeRules(w *worker.Worker) ([]string, error) {
-	files := agentsFiles(w.Cwd)
-	if w.Light {
-		own, _ := filepath.Glob(filepath.Join(claudeHome(), "rules/*.md"))
-		files = slices.Concat([]string{filepath.Join(claudeHome(), "CLAUDE.md")}, own, files)
+	if !w.Light {
+		return nil, nil
 	}
+	own, _ := filepath.Glob(filepath.Join(claudeHome(), "rules/*.md"))
+	files := append([]string{filepath.Join(claudeHome(), "CLAUDE.md")}, own...)
 	var rules strings.Builder
 	for _, file := range files {
 		text, err := os.ReadFile(file)
@@ -140,34 +151,6 @@ func claudeHome() string {
 		return home
 	}
 	return disk.ExpandHome("~/.claude")
-}
-
-// agentsFiles lists the AGENTS.md files for a folder, from the top of its repository
-// down. Those that a CLAUDE.md beside them brings in are left out: Claude reads it.
-func agentsFiles(cwd string) []string {
-	var files []string
-	for dir := cwd; ; dir = filepath.Dir(dir) {
-		file := filepath.Join(dir, "AGENTS.md")
-		claudes := filepath.Join(dir, "CLAUDE.md")
-		one, err := os.Stat(file)
-		other, _ := os.Stat(claudes)
-		text, _ := os.ReadFile(claudes)
-		if err == nil && !os.SameFile(one, other) && !strings.Contains(string(text), "@AGENTS.md") {
-			files = append(files, file)
-		}
-		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
-			slices.Reverse(files)
-			return files
-		}
-		if dir == filepath.Dir(dir) {
-			break
-		}
-	}
-	// Outside a repository, only the folder's own.
-	if len(files) > 0 && filepath.Dir(files[0]) == cwd {
-		return files[:1]
-	}
-	return nil
 }
 
 func (c claudeAgent) run(ctx context.Context, t *turn) worker.Result {

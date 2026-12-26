@@ -1,10 +1,7 @@
 package agent
 
 import (
-	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/umayr/hench/internal/acp"
@@ -97,29 +94,4 @@ func TestLinesAreReadWholeHoweverTheyArrive(t *testing.T) {
 	}
 	w.flush()
 	rig.Same(t, got, "one", "two", "three")
-}
-
-func TestInstructionsOfParentFoldersAreFound(t *testing.T) {
-	root := t.TempDir()
-	write := func(name, text string) {
-		t.Helper()
-		file := filepath.Join(root, name)
-		if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0o755), os.WriteFile(file, []byte(text), 0o600)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	top := filepath.Join(root, "repo")
-	deep := filepath.Join(top, "a/b")
-	for _, name := range []string{"AGENTS.md", "repo/AGENTS.md", "repo/.git/HEAD", "repo/a/AGENTS.md", "repo/a/b/AGENTS.md"} {
-		write(name, name)
-	}
-	rig.Equal(t, fmt.Sprint(agentsFiles(deep)), fmt.Sprintf("[%s/AGENTS.md %[1]s/a/AGENTS.md %[1]s/a/b/AGENTS.md]", top))
-	// Claude reads these two itself.
-	write("repo/a/CLAUDE.md", "See @AGENTS.md")
-	if err := os.Symlink("AGENTS.md", filepath.Join(top, "CLAUDE.md")); err != nil {
-		t.Fatal(err)
-	}
-	rig.Equal(t, fmt.Sprint(agentsFiles(deep)), fmt.Sprintf("[%s/AGENTS.md]", deep))
-	write("other/x/file", "")
-	rig.Equal(t, len(agentsFiles(filepath.Join(root, "other/x"))), 0)
 }

@@ -51,7 +51,9 @@ This is a personal project, shared as it is. Issues and pull requests are welcom
 | `pi`     | `pi -p --mode json`          | **no one**                         | asked for, and the JSON checked |
 | others   | over ACP, from your settings | the agent; what it asks is refused | asked for, and the JSON checked |
 
-`--light` leaves out your hooks, plugins, skills and MCP servers (Claude and Pi). For Claude it keeps your permission rules, sandbox and environment settings, your own `CLAUDE.md` (but not files it imports) and `rules/`, and only the tools for files, commands and web search. Every Claude worker is given the `AGENTS.md` files from the top of the repository down to its folder, which Claude doesn't read itself.
+`--light` leaves out your hooks, plugins, skills and MCP servers (Claude and Pi). For Claude it keeps your permission rules, sandbox and environment settings, your own `CLAUDE.md` (but not files it imports) and `rules/`, and only the tools for files, commands and web search.
+
+A Claude worker, full or light, reads the `AGENTS.md` and `CLAUDE.md` files of its folder itself, both of them, and only in folders Claude trusts. This needs Claude Code 2.1.285 or later.
 
 `--worktree` gives the worker a git worktree and branch by its name. `hench rm` removes them, unless that would lose changes, commits or, without `--ignored`, files that git ignores.
 
