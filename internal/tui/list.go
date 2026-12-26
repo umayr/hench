@@ -574,11 +574,10 @@ func (b *browser) open(e *entry) (tea.Model, tea.Cmd) {
 	return b, tea.Quit
 }
 
-// listed is a line of the list: the first or second of a worker, a heading, or empty.
+// listed is a line of the list: the first or second of a worker, or empty.
 type listed struct {
-	entry   *entry
-	second  bool
-	heading string
+	entry  *entry
+	second bool
 }
 
 // table is how wide each column is. One that isn't shown has no width: a pane that's too
@@ -683,14 +682,7 @@ func (b *browser) lines(shown []*entry, t table) []listed {
 	if b.roomy() {
 		all = append(all, listed{})
 	}
-	deleted := slices.IndexFunc(shown, func(e *entry) bool { return e.deleted })
-	for n, e := range shown {
-		if n == deleted {
-			all = append(all, listed{heading: fmt.Sprintf("Deleted (%d)", len(shown)-n)})
-			if b.roomy() {
-				all = append(all, listed{})
-			}
-		}
+	for _, e := range shown {
 		all = append(all, listed{entry: e})
 		if t.summary == 0 {
 			all = append(all, listed{entry: e, second: true})
@@ -706,9 +698,7 @@ func (b *browser) lines(shown []*entry, t table) []listed {
 // again for each step of the wheel.
 func (b *browser) text(l listed, selected bool, t table) string {
 	e := l.entry
-	if e == nil && l.heading != "" {
-		return "   " + bold(l.heading)
-	} else if e == nil {
+	if e == nil {
 		return ""
 	}
 	summary, width := e.about, t.summary
@@ -724,10 +714,7 @@ func (b *browser) text(l listed, selected bool, t table) string {
 	if l.second {
 		return "   " + cut(summary, width)
 	}
-	name, tokens := clean(e.worker.Name), "–"
-	if !e.deleted || selected {
-		name = bold(name)
-	}
+	tokens := "–"
 	if e.tokens > 0 {
 		tokens = count(e.tokens)
 	}
@@ -744,7 +731,12 @@ func (b *browser) text(l listed, selected bool, t table) string {
 	if e.state == transcript.Running {
 		mark = spinner[b.frame%len(spinner)]
 	}
-	return " " + look.paint(mark) + " " +
+	name := bold(clean(e.worker.Name))
+	mark = look.paint(mark)
+	if e.deleted && !selected { // Then all of the row is dim.
+		name, mark = dim(clean(e.worker.Name)), dim(mark)
+	}
+	return " " + mark + " " +
 		t.row(name, status, dim(e.model), dim(clean(e.worker.Effort)), dim(e.folder), dim(tokens), dim(minutes(took)), dim(ended), summary)
 }
 
@@ -794,9 +786,6 @@ func (b *browser) draw() []string {
 			from, to = from-1, to+1
 		}
 		b.top = max(min(b.top, from), to-b.height())
-		if selected == shown[0] && to <= b.height() {
-			b.top = 0 // With the heading above it.
-		}
 	}
 	b.top = max(0, min(b.top, len(all)-b.height()))
 	b.loaders = b.loaders[:0]
@@ -820,7 +809,7 @@ func (b *browser) draw() []string {
 			if at >= from && at < to {
 				back = state
 				text = b.card(line, at == from, state, t)
-			} else if line.entry != nil || line.heading != "" {
+			} else if line.entry != nil {
 				text = " " + b.text(line, false, t)
 			}
 			if line.entry != nil && !line.second && line.entry.state == transcript.Running {

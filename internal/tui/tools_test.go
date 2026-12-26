@@ -400,7 +400,7 @@ func TestListStopsAndDeletesOnceConfirmed(t *testing.T) {
 	_ = os.Remove(filepath.Join(tree, "new"))
 	press("ctrl+x")
 	b.Update(perform(t, press("y")))
-	rig.Matches(t, shownBy(b), `(?s)Deleted \(1\).*parser +stopped.*Deleted parser\.`)
+	rig.Matches(t, shownBy(b), `(?s)parser +stopped.*Deleted parser\.`)
 	_, err := os.Stat(tree)
 	rig.Equal(t, os.IsNotExist(err), true)
 

@@ -81,7 +81,6 @@ func TestBrowserIsATable(t *testing.T) {
 		`  ⠋ apps     running        sonnet   apps +<1m         –\n    Check the apps\n\n`+
 		`  ✗ broken   failed         sonnet   broken +1h ago\n    no model\n\n`+
 		`  ✓ docs     finished       sonnet   app +1m    3h ago\n    Docs are done\n\n`+
-		`    Deleted \(1\)\n\n`+
 		`  ✓ docs     finished       sonnet   docs +3d ago\n    An older one\.\n`)
 	// A wide pane has the summary after the others.
 	b.columns = 120
@@ -90,7 +89,6 @@ func TestBrowserIsATable(t *testing.T) {
 		`  ⠋ apps     running        sonnet   apps +<1m         –   Check the apps\n\n`+
 		`  ✗ broken   failed         sonnet   broken +1h ago   no model\n\n`+
 		`  ✓ docs     finished       sonnet   app +1m    3h ago   Docs are done\n\n`+
-		`    Deleted \(1\)\n\n`+
 		`  ✓ docs     finished       sonnet   docs +3d ago   An older one\.\n`)
 	b.columns = 80
 	for _, line := range b.draw() {
@@ -164,7 +162,7 @@ func TestBrowserOnlyTurnsTheLoadersOfRunningWorkers(t *testing.T) {
 func TestBrowserFiltersAsYouType(t *testing.T) {
 	b := browserOf(t)
 	b.press("d", "o", "c", "s", " ", "o", "l", "d", "e", "r")
-	rig.Matches(t, shownBy(b), `(?s)─\n\n    Deleted \(1\)\n\n› ✓ docs     finished.*Filter: docs older▏ 1 of 5`)
+	rig.Matches(t, shownBy(b), `(?s)─\n\n› ✓ docs     finished.*Filter: docs older▏ 1 of 5`)
 	rig.Equal(t, b.press("q"), false) // It's a letter now.
 	rig.Matches(t, shownBy(b), "(?s)None match.* 0 of 5")
 	rig.Equal(t, b.press("enter"), false)
@@ -180,10 +178,13 @@ func TestBrowserFindsDeletedWorkers(t *testing.T) {
 	b := browserOf(t)
 	b.press("d", "e", "l", "e", "t", "e", "d")
 	rig.Equal(t, len(b.shown()), 1)
-	// Its heading stays above it, also after scrolling in a short pane.
-	b.rows = 8
-	b.press("down", "up")
-	rig.Matches(t, shownBy(b), `(?s)Deleted \(1\)\n› ✓ docs`)
+	// All of their row is dim, until it's selected.
+	b.press("esc")
+	drawn := strings.Join(b.draw(), "\n")
+	rig.Equal(t, strings.Count(drawn, bold("docs")), 1)
+	rig.Equal(t, strings.Count(drawn, dim("docs")), 2) // One is the folder.
+	b.press("end")
+	rig.Equal(t, strings.Count(strings.Join(b.draw(), "\n"), bold("docs")), 2)
 }
 
 func TestBrowserUsesTheWidthForTheSummary(t *testing.T) {
@@ -220,7 +221,7 @@ func TestBrowserKeepsItsPlaceAsWorkersComeAndGo(t *testing.T) {
 	}
 	_, next := b.Update(refreshMsg{})
 	rig.Equal(t, next != nil, true)
-	rig.Matches(t, shownBy(b), `(?s)─\n\n  ⠋ apps.*› ✗ broken.*Deleted \(2\).*\? asks +asked`)
+	rig.Matches(t, shownBy(b), `(?s)─\n\n  ⠋ apps.*› ✗ broken.*\? asks +asked`)
 	// A short pane scrolls to what's selected.
 	b.rows = 8
 	b.press("end")
