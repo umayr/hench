@@ -22,6 +22,7 @@ type startCmd struct {
 	Schema   string `help:"A file with the JSON Schema the report must match."`
 	Worktree bool   `help:"Give it a git worktree and branch of its own, by its name, from the commit --cwd is on."`
 	Limit    string `placeholder:"DURATION" help:"Stop a turn that takes longer than this, such as 30m or 2h. It can still be resumed."`
+	Budget   string `placeholder:"USD" help:"Stop a turn that has spent this much, at API list prices. Claude only."`
 	NoPane   bool   `help:"Open no pane."`
 }
 
@@ -69,6 +70,13 @@ func (s startCmd) worker(c *config.Config) (*worker.Worker, error) {
 	if err := setLimit(w, s.Limit); err != nil {
 		return nil, err
 	}
+	if err := setBudget(c, w, s.Budget); err != nil {
+		return nil, err
+	}
+	// There's nothing to remove yet, so 0 is a mistake.
+	if s.Budget != "" && w.Budget == "" {
+		return nil, usageError("--budget: give an amount above 0")
+	}
 	if s.Schema != "" {
 		if err := disk.ReadJSON(s.Schema, &w.Schema); err != nil {
 			return nil, err
@@ -87,6 +95,20 @@ func setLimit(w *worker.Worker, limit string) error {
 	}
 	if err := w.SetLimit(limit); err != nil {
 		return usageError("--limit: " + err.Error())
+	}
+	return nil
+}
+
+// setBudget changes what the worker's turns may spend, if the flag was given.
+func setBudget(c *config.Config, w *worker.Worker, budget string) error {
+	if budget == "" {
+		return nil
+	}
+	if !agent.TakesBudget(c, w.Agent) {
+		return usageError(w.Agent + " has no --budget: only claude can limit what it spends")
+	}
+	if err := w.SetBudget(budget); err != nil {
+		return usageError("--budget: " + err.Error())
 	}
 	return nil
 }
@@ -111,6 +133,7 @@ type resumeCmd struct {
 	Model  string `help:"Go on with another model. The effort is then its usual one, unless given."`
 	Effort string `help:"Go on with another effort."`
 	Limit  string `placeholder:"DURATION" help:"Change how long a turn may take. 0 is no limit."`
+	Budget string `placeholder:"USD" help:"Change what a turn may spend. 0 is no limit."`
 	NoPane bool   `help:"Open no pane."`
 }
 
@@ -134,6 +157,9 @@ func (r resumeCmd) Run(c *config.Config, p printer) error {
 		}
 	}
 	if err := setLimit(w, r.Limit); err != nil {
+		return err
+	}
+	if err := setBudget(c, w, r.Budget); err != nil {
 		return err
 	}
 	message, err := readInput()

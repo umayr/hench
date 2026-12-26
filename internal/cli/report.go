@@ -15,14 +15,15 @@ type description struct {
 	Name string `json:"name"`
 	Turn int    `json:"turn"`
 	worker.Result
-	Agent string `json:"agent"`
-	Model string `json:"model"`
-	Cwd   string `json:"cwd"`
-	Log   string `json:"log"`
+	Agent  string `json:"agent"`
+	Model  string `json:"model"`
+	Effort string `json:"effort"`
+	Cwd    string `json:"cwd"`
+	Log    string `json:"log"`
 }
 
 func describe(w *worker.Worker, r worker.Result) description {
-	return description{Name: w.Name, Turn: w.Turn, Result: r, Agent: w.Agent, Model: w.Model, Cwd: w.Cwd, Log: w.Files(w.Turn).Log}
+	return description{Name: w.Name, Turn: w.Turn, Result: r, Agent: w.Agent, Model: w.Model, Effort: w.Effort, Cwd: w.Cwd, Log: w.Files(w.Turn).Log}
 }
 
 func status(r worker.Result) error {
@@ -200,7 +201,7 @@ func (l listCmd) Run(p printer) error {
 		return p.json(list)
 	}
 	for _, d := range list {
-		p.printf("%-24s  %-9s  turn %d  %s  %s  %s\n", d.Name, d.State, d.Turn, d.Agent, d.Model, d.Cwd)
+		p.printf("%-24s  %-9s  turn %d  %s  %s  %s\n", d.Name, d.State, d.Turn, d.Agent, tui.WithEffort(d.Model, d.Effort), d.Cwd)
 	}
 	return nil
 }

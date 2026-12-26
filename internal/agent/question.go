@@ -55,4 +55,4 @@ func questionIn(report string) string {
 
 // howToHeavy is sent with a worker's first brief. Workers don't see each other, so
 // each would otherwise use the machine as if it were alone.
-const howToHeavy = `Others share this machine. Put ` + "`%s heavy`" + ` in front of every command that builds, compiles, tests or runs a browser, small ones too, such as ` + "`%[1]s heavy go test ./...`" + `. It waits until few enough run, so give such a command the longest timeout you can.`
+const howToHeavy = `Others share this machine. Put ` + "`%s heavy`" + ` in front of every command that builds, compiles, tests or runs a browser, small ones too, such as ` + "`%[1]s heavy go test ./...`" + `. It waits until few enough run, so give such a command the longest timeout you can. It doesn't go before a command that has a queue of its own, such as one that sends the work to another machine: it would hold a place here while it waits there.`

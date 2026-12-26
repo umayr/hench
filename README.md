@@ -51,21 +51,25 @@ This is a personal project, shared as it is. Issues and pull requests are welcom
 | `pi`     | `pi -p --mode json`          | **no one**                         | asked for, and the JSON checked |
 | others   | over ACP, from your settings | the agent; what it asks is refused | asked for, and the JSON checked |
 
-`--light` leaves out your hooks, plugins, skills and MCP servers (Claude and Pi). For Claude it keeps your permission rules, sandbox and environment settings, your own `CLAUDE.md` (but not files it imports) and `rules/`, and only the tools for files, commands and web search. Every Claude worker is given the `AGENTS.md` files from the top of the repository down to its folder, which Claude doesn't read itself.
+`--light` leaves out your hooks, plugins, skills and MCP servers (Claude and Pi). For Claude it keeps your permission rules, sandbox and environment settings, your own `CLAUDE.md` (but not files it imports) and `rules/`, and only the tools for files, commands and web search.
+
+A Claude worker, full or light, reads the `AGENTS.md` and `CLAUDE.md` files of its folder itself, both of them, and only in folders Claude trusts. This needs Claude Code 2.1.285 or later.
 
 `--worktree` gives the worker a git worktree and branch by its name. `hench rm` removes them, unless that would lose changes, commits or, without `--ignored`, files that git ignores.
 
 A worker that can't go on without an answer ends its turn with a line that starts with `QUESTION:`. `hench wait` prints the question and exits with 3, and `hench resume` answers it. Each worker is told this with its first brief, except those with a `--schema`.
 
-`--limit 1h` stops a turn that takes longer, so that a stuck worker doesn't go on using your quota. Such a turn has failed, and can be resumed. `hench resume` can also change the limit, `--model` and `--effort` for the turns from then on.
+`--limit 1h` stops a turn that takes longer, so that a stuck worker doesn't go on using your quota. Such a turn has failed, and can be resumed. `hench resume` can also change the limit, `--budget`, `--model` and `--effort` for the turns from then on.
 
-`hench heavy go test ./...` runs a command once fewer than two such commands run (`heavy` in the settings), counting every session and worker, and at low priority. Each worker is told, with its first brief, to put it in front of builds and tests: several that test at once can bring a machine to its knees.
+`--budget 15` fails a Claude turn once it has spent 15 dollars, and it can be resumed. `hench resume --budget 0` removes it. The amount is at API list prices, which a subscription doesn't pay, and Claude checks it between requests, so a turn can go a little over. Other agents have no such limit.
+
+`hench heavy go test ./...` runs a command once fewer than two such commands run (`heavy` in the settings), counting every session and worker, and at low priority. Each worker is told, with its first brief, to put it in front of builds and tests: several that test at once can bring a machine to its knees. It doesn't go before a command with a queue of its own, such as one that runs on another machine.
 
 `hench wait a b --any` returns when the first ends. `hench status` sums up what a worker is doing, or every running one when given no name, and the report's footer the tokens its turn used.
 
 ## Look back
 
-`hench` alone, in a terminal, lists the workers: those that need an answer, that run, and that ended. It says what each running one is doing, and for how long when that's a minute or more, and what each has used. The total at the top is of the turns that ended today, as far as their workers or transcripts are still there.
+`hench` alone, in a terminal, lists the workers: those that need an answer, that run, and that ended. It says what each running one is doing, and for how long when that's a minute or more, and what each has used. A worker's effort is beside its model, such as `sonnet high`, there and in `hench list`, a view and its title. The total at the top is of the turns that ended today, as far as their workers or transcripts are still there.
 
 Type to filter the list, press Enter to read a transcript, and `q` or Esc to go back. `?` shows these keys:
 
@@ -138,7 +142,7 @@ background = "#f0f0f4"
 text = "#282a36"
 ```
 
-A view gives its terminal a title, such as `parser · haiku`, and says what the worker is doing, how its turn ended and the first line of its report. Rex shows these in its lists, with the icon of the agent, and marks a worker that needs an answer as blocked until it gets one. Other terminals ignore what they don't know.
+A view gives its terminal a title, such as `parser · haiku low`, and says what the worker is doing, how its turn ended and the first line of its report. Rex shows these in its lists, with the icon of the agent, and marks a worker that needs an answer as blocked until it gets one. Other terminals ignore what they don't know.
 
 After Rex restarts, it can bring the views back too, once you trust `hench` in its `init.lua`. A view you closed stays closed. A view stays open when its worker is deleted, but it can't come back after that.
 
@@ -159,6 +163,8 @@ They are in `~/.local/state/hench/NAME` (or under `$XDG_STATE_HOME`), numbered b
 - `brief-N.md` and `result-N.json`: what it was asked, and how it ended (`brief-N.md.sent` is the brief with what hench adds)
 
 A turn is over when the agent exits. An ACP agent stays, so its turn is over once it has been idle for three seconds with nothing left in the background. An agent that has only ACP version 1 can't say what is in the background, so a command it leaves there is cut off; hench notes that in the log.
+
+Claude says something each time the end of a background command wakes it. Its report is all it said at the end of a turn while nothing ran in the background, so that a late "noted" doesn't replace it, and then the last thing it said.
 
 Waiting and watching start no programs: macOS checks each one that starts, and a few panes polling with `ps` once slowed a whole Mac.
 

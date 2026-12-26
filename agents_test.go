@@ -2,12 +2,12 @@ package main
 
 import (
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/umayr/hench/internal/agent"
+	"github.com/umayr/hench/internal/cli"
 	"github.com/umayr/hench/internal/rig"
 )
 
@@ -159,17 +159,30 @@ func TestLightWorkerKeepsTheRules(t *testing.T) {
 	r.OK("one", "start", "full")
 	r.OK("", "wait", "full")
 	calls := r.Calls()
+	agents := `"pluginConfigs":{"cc-plugin-agents-md@builtin":{"options":{"instructionFiles":"claude-md-and-agents-md"}}}}`
+	excludes := `"claudeMdExcludes":["` + r.Root + `/CLAUDE.md","` + r.Root + `/rules/**"],`
 	for _, call := range calls[:2] {
-		rig.Equal(t, call.After("--settings"), `{"autoMode":{"deny":["x"]},"permissions":{"deny":["y"]},"sandbox":{"enabled":true}}`)
+		rig.Equal(t, call.After("--settings"), `{"autoMode":{"deny":["x"]},"permissions":{"deny":["y"]},"sandbox":{"enabled":true},`+excludes+agents)
 		rig.Equal(t, slices.Contains(call.Env, "TOKEN=secret"), true)
 		rig.Equal(t, strings.Contains(strings.Join(call.Args, " "), "secret"), false)
 		rules := r.Read(strings.TrimPrefix(call.After("--append-system-prompt-file"), r.Root))
-		rig.Matches(t, rules, `(?s)my own rules.*my style.*Instructions from \S+/AGENTS.md:\n\nrules`)
+		// The user's own only: Claude reads every AGENTS.md itself.
+		rig.Equal(t, rules, "Instructions from "+r.Root+"/CLAUDE.md:\n\nmy own rules\n\nInstructions from "+r.Root+"/rules/style.md:\n\nmy style\n\n")
 		rig.Equal(t, slices.Contains(call.Args, "--strict-mcp-config"), true)
 	}
+	// A full worker reads all of them, and only has to be told to.
+	rig.Equal(t, calls[2].After("--settings"), "{"+agents)
 	rig.Equal(t, slices.Contains(calls[2].Args, "--setting-sources"), false)
-	// Claude reads the user's own itself then, but not AGENTS.md.
-	rig.Equal(t, r.Read("state/hench/full/rules.md"), "Instructions from "+filepath.Join(r.Root, "AGENTS.md")+":\n\nrules\n\n")
+	rig.Equal(t, slices.Contains(calls[2].Args, "--append-system-prompt-file"), false)
+	for _, call := range calls {
+		settings := 0
+		for _, arg := range call.Args {
+			if arg == "--settings" {
+				settings++
+			}
+		}
+		rig.Equal(t, settings, 1)
+	}
 	r.Config("[agents.claude]\nlight = true\n")
 	for name, flags := range map[string][]string{"set": nil, "unset": {"--no-light"}} {
 		r.OK("one", append([]string{"start", name}, flags...)...)
@@ -213,4 +226,38 @@ func TestErrorResultIsAFailureThoughClaudeExitsWith0(t *testing.T) {
 	got := r.Run("", "report", "parser")
 	rig.Equal(t, got.Code, 1)
 	rig.Matches(t, got.Err, `parser failed \(broke\); log: \S+/log-1.jsonl`)
+}
+
+func TestClaudeCanBeGivenABudget(t *testing.T) {
+	r := rig.New(t)
+	r.OK("overspend", "start", "parser", "--budget", "15.00")
+	rig.Equal(t, r.Run("", "wait", "parser").Out, "parser: reached its budget of $15\n")
+	// It stays for later turns, until it's changed, and the session goes on.
+	for _, flags := range [][]string{nil, {"--budget", "0.5"}, {"--budget", "0"}, nil} {
+		r.OK("two", append([]string{"resume", "parser"}, flags...)...)
+		r.OK("", "wait", "parser")
+	}
+	var budgets []string
+	for _, call := range r.Calls() {
+		budgets = append(budgets, call.After("--max-budget-usd"))
+	}
+	rig.Same(t, budgets, "15", "15", "0.5", "", "")
+	rig.Equal(t, r.Calls()[1].After("--resume"), r.Calls()[0].After("--session-id"))
+
+	refused := func(want string, args ...string) {
+		t.Helper()
+		got := r.Run("one", args...)
+		rig.Equal(t, got.Code, cli.ExitUsage)
+		rig.Matches(t, got.Err, want)
+	}
+	for _, amount := range []string{"0", "-1", "lots", "NaN", "Inf", "$5"} {
+		refused("budget", "start", "other", "--budget="+amount)
+	}
+	refused("budget", "resume", "parser", "--budget=-1")
+	for _, name := range []string{"pi", "new"} {
+		refused(name+" has no --budget", "start", "other", "--agent", name, "--budget", "5")
+		r.OK("one", "start", name, "--agent", name)
+		r.OK("", "wait", name)
+		refused(name+" has no --budget", "resume", name, "--budget", "0")
+	}
 }

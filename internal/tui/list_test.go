@@ -3,6 +3,7 @@ package tui
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -234,4 +235,64 @@ func TestBrowserOnlyPaintsWhatIsOnTheScreen(t *testing.T) {
 		b.entries = append(b.entries, b.entries[len(b.entries)-1])
 	}
 	rig.Equal(t, painting() < few*3, true)
+}
+
+func TestEffortIsShownBesideTheModel(t *testing.T) {
+	browserOf(t)
+	for name, on := range map[string][2]string{
+		"asks": {"opus", "xhigh"}, "apps": {"haiku", "medium"}, "broken": {"sonnet", "medium"},
+	} {
+		w, err := worker.Load(name)
+		rig.Equal(t, err, nil)
+		w.Model, w.Effort = on[0], on[1]
+		rig.Equal(t, w.Save(), nil)
+	}
+	b := newBrowser(config.Default())
+	b.rows = 40
+	rig.Equal(t, b.load(), nil)
+	for _, columns := range []int{120, 80} {
+		b.columns = columns
+		drawn := shownBy(b)
+		t.Logf("%d columns:\n%s", columns, drawn)
+		for _, want := range []string{
+			`asks +needs answer +opus xhigh +/w/asks`, `apps +running +haiku medium +/w/apps`,
+			`broken +failed +sonnet medium +/w/broken`, `docs +finished +sonnet +~/app`,
+		} {
+			rig.Matches(t, drawn, want)
+		}
+		// The columns stay in line.
+		var at []int
+		for _, line := range strings.Split(drawn, "\n") {
+			if i := max(strings.Index(line, "/w/"), strings.Index(line, "~/app")); i >= 0 {
+				at = append(at, ansi.StringWidth(line[:i]))
+			}
+		}
+		rig.Equal(t, len(at), 5)
+		rig.Equal(t, slices.Min(at), slices.Max(at))
+		for _, line := range b.draw() {
+			rig.Equal(t, ansi.StringWidth(line) <= columns, true)
+		}
+	}
+	b.press("m", "e", "d", "i", "u", "m")
+	drawn := shownBy(b)
+	rig.Matches(t, drawn, `(?s)apps.*broken`)
+	rig.Equal(t, strings.Contains(drawn, "asks") || strings.Contains(drawn, "docs"), false)
+}
+
+func TestEffortIsShownInTheHeaderAndTitle(t *testing.T) {
+	for _, each := range []struct {
+		worker        worker.Worker
+		header, title string
+	}{
+		{worker.Worker{Agent: "claude", Model: "sonnet"}, "parser claude · sonnet · /w", "parser · sonnet"},
+		{worker.Worker{Agent: "claude", Model: "sonnet", Effort: "high"}, "parser claude · sonnet high · /w", "parser · sonnet high"},
+		{worker.Worker{Agent: "pi", Model: "x/small", Effort: "low"}, "parser pi · x/small low · /w", "parser · small low"},
+		{worker.Worker{Agent: "new", Effort: "h\x1b[31migh"}, "parser new high · /w", "parser · new high"},
+		{worker.Worker{Agent: "new"}, "parser new · /w", "parser · new"},
+	} {
+		w := each.worker
+		w.Name, w.Cwd = "parser", "/w"
+		rig.Equal(t, strings.TrimSpace(ansi.Strip(header(&w, 1))), each.header)
+		rig.Equal(t, windowTitle(&w), each.title)
+	}
 }

@@ -56,12 +56,16 @@ func (c claudeAgent) args(w *worker.Worker, fresh bool) ([]string, error) {
 	if w.Schema != nil {
 		args = append(args, "--json-schema", string(w.Schema))
 	}
+	if w.Budget != "" {
+		args = append(args, "--max-budget-usd", w.Budget)
+	}
+	settings, err := claudeSettings(w.Light)
+	if err != nil {
+		return nil, err
+	}
+	args = append(args, "--settings", settings)
 	if w.Light {
-		light, err := claudeLight()
-		if err != nil {
-			return nil, err
-		}
-		args = append(args, light...)
+		args = append(args, "--setting-sources", "project,local", "--strict-mcp-config")
 	}
 	rules, err := claudeRules(w)
 	return append(args, rules...), err
@@ -77,19 +81,29 @@ const (
 		"SavePlugin,ScheduleWakeup,SendMessage,SendToProject,SendToProjectContext,Workflow"
 )
 
-// claudeLight leaves out the user's hooks, plugins and MCP servers, which cost
-// tokens in every worker, but keeps the rules on what it may do.
-func claudeLight() ([]string, error) {
+// claudeSettings is a worker's --settings. It has Claude read the AGENTS.md files as well
+// as the CLAUDE.md ones, rather than either.
+//
+// A light worker is started without the user's hooks, plugins and MCP servers, which cost
+// tokens in every worker, so the rules on what it may do are given here. The user's own
+// CLAUDE.md and rules are excluded: hench adds them, and Claude would read them again in
+// a folder below the home folder, as project files.
+func claudeSettings(light bool) (string, error) {
 	var settings struct {
 		AutoMode    json.RawMessage `json:"autoMode,omitempty"`
 		Permissions json.RawMessage `json:"permissions,omitempty"`
 		Sandbox     json.RawMessage `json:"sandbox,omitempty"`
+		Excludes    []string        `json:"claudeMdExcludes,omitempty"`
+		Plugins     json.RawMessage `json:"pluginConfigs"`
 	}
-	if err := disk.ReadJSON(filepath.Join(claudeHome(), "settings.json"), &settings); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
+	if light {
+		if err := disk.ReadJSON(filepath.Join(claudeHome(), "settings.json"), &settings); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+		settings.Excludes = []string{filepath.Join(claudeHome(), "CLAUDE.md"), filepath.Join(claudeHome(), "rules/**")}
 	}
-	args := []string{"--setting-sources", "project,local", "--strict-mcp-config", "--settings", string(acp.Raw(settings))}
-	return args, nil
+	settings.Plugins = json.RawMessage(`{"cc-plugin-agents-md@builtin":{"options":{"instructionFiles":"claude-md-and-agents-md"}}}`)
+	return string(acp.Raw(settings)), nil
 }
 
 // claudeEnv is the environment with the variables from the user's settings, which a
@@ -106,14 +120,14 @@ func claudeEnv() ([]string, error) {
 	return env, nil
 }
 
-// claudeRules gives Claude the instructions it doesn't read itself: the AGENTS.md
-// files, and the user's own CLAUDE.md when the worker is light.
+// claudeRules gives a light worker the user's own CLAUDE.md and rules, which it doesn't
+// read itself.
 func claudeRules(w *worker.Worker) ([]string, error) {
-	files := agentsFiles(w.Cwd)
-	if w.Light {
-		own, _ := filepath.Glob(filepath.Join(claudeHome(), "rules/*.md"))
-		files = slices.Concat([]string{filepath.Join(claudeHome(), "CLAUDE.md")}, own, files)
+	if !w.Light {
+		return nil, nil
 	}
+	own, _ := filepath.Glob(filepath.Join(claudeHome(), "rules/*.md"))
+	files := append([]string{filepath.Join(claudeHome(), "CLAUDE.md")}, own...)
 	var rules strings.Builder
 	for _, file := range files {
 		text, err := os.ReadFile(file)
@@ -139,34 +153,6 @@ func claudeHome() string {
 	return disk.ExpandHome("~/.claude")
 }
 
-// agentsFiles lists the AGENTS.md files for a folder, from the top of its repository
-// down. Those that a CLAUDE.md beside them brings in are left out: Claude reads it.
-func agentsFiles(cwd string) []string {
-	var files []string
-	for dir := cwd; ; dir = filepath.Dir(dir) {
-		file := filepath.Join(dir, "AGENTS.md")
-		claudes := filepath.Join(dir, "CLAUDE.md")
-		one, err := os.Stat(file)
-		other, _ := os.Stat(claudes)
-		text, _ := os.ReadFile(claudes)
-		if err == nil && !os.SameFile(one, other) && !strings.Contains(string(text), "@AGENTS.md") {
-			files = append(files, file)
-		}
-		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
-			slices.Reverse(files)
-			return files
-		}
-		if dir == filepath.Dir(dir) {
-			break
-		}
-	}
-	// Outside a repository, only the folder's own.
-	if len(files) > 0 && filepath.Dir(files[0]) == cwd {
-		return files[:1]
-	}
-	return nil
-}
-
 func (c claudeAgent) run(ctx context.Context, t *turn) worker.Result {
 	args, err := c.args(t.Worker, t.fresh)
 	if err != nil {
@@ -181,7 +167,11 @@ func (c claudeAgent) run(ctx context.Context, t *turn) worker.Result {
 		}
 	}
 	reader := &ClaudeReader{Emit: t.emit}
-	return reader.outcome(t.stream(ctx, cmd, syscall.SIGINT, reader.Read), t.Schema != nil)
+	r := reader.outcome(t.stream(ctx, cmd, syscall.SIGINT, reader.Read), t.Schema != nil)
+	if last := len(reader.results) - 1; last >= 0 && reader.results[last].Subtype == "error_max_budget_usd" {
+		r.Reason = "reached its budget of $" + t.Budget
+	}
+	return r
 }
 
 // ClaudeReader turns Claude's stream-json into ACP updates.
@@ -209,6 +199,8 @@ type claudeResult struct {
 	Denials []struct {
 		Tool string `json:"tool_name"`
 	} `json:"permission_denials"`
+	// Whether no background command ran when it came.
+	quiet bool
 }
 
 type claudeEvent struct {
@@ -263,6 +255,7 @@ func (c *ClaudeReader) Read(line []byte) {
 		if json.Unmarshal(line, &r) != nil {
 			return
 		}
+		r.quiet = len(c.background) == 0
 		c.results = append(c.results, r)
 		reason := r.StopReason
 		if reason == "" {
@@ -418,5 +411,32 @@ func (c *ClaudeReader) outcome(exit string, schema bool) worker.Result {
 	default:
 		r.OK = true
 	}
+	if !schema && !last.IsError {
+		c.compose(&r)
+	}
 	return r
+}
+
+// compose makes the report of all that was said with nothing left running, and the last
+// thing said. Each background command's end brings a result, and a late one may say next
+// to nothing, while one that comes as something runs mostly says that it's waiting. The
+// last is kept even so: nothing comes after it to say the same again.
+func (c *ClaudeReader) compose(r *worker.Result) {
+	var parts []string
+	last := ""
+	for _, each := range c.results {
+		if each.IsError || strings.TrimSpace(each.Result) == "" {
+			continue
+		}
+		last = each.Result
+		if each.quiet && !slices.Contains(parts, last) {
+			parts = append(parts, last)
+		}
+	}
+	if last == "" {
+		return
+	}
+	// Once, at the end. A question that was answered, or gave way to another, doesn't count.
+	parts = slices.DeleteFunc(parts, func(part string) bool { return part == last })
+	r.Report, r.Last = strings.Join(append(parts, last), "\n\n"), last
 }

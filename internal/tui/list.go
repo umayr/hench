@@ -134,8 +134,8 @@ func (e *entry) rank() int {
 	return 2
 }
 
-// place is what a worker runs on, without Pi's provider, and where. A worktree, mostly by
-// the worker's name, is just the repository.
+// place is what a worker runs on, without Pi's provider and with its effort, and where.
+// A worktree, mostly by the worker's name, is just the repository.
 func place(w *worker.Worker) (model, folder string) {
 	model = w.Model[strings.LastIndexByte(w.Model, '/')+1:]
 	if model == "" {
@@ -143,7 +143,7 @@ func place(w *worker.Worker) (model, folder string) {
 	}
 	home, _ := os.UserHomeDir()
 	folder, _, _ = strings.Cut(strings.Replace(w.Cwd, home, "~", 1), "/.worktree/")
-	return clean(model), clean(folder)
+	return WithEffort(model, w.Effort), clean(folder)
 }
 
 // has says whether every word of a filter is somewhere in the entry.
@@ -151,7 +151,7 @@ func (e *entry) has(filter string) bool {
 	if filter == "" {
 		return true
 	}
-	all := strings.ToLower(strings.Join([]string{e.worker.Name, e.worker.Agent, e.worker.Model, e.worker.Cwd, e.status(), e.about, e.task}, " "))
+	all := strings.ToLower(strings.Join([]string{e.worker.Name, e.worker.Agent, e.worker.Model, e.worker.Effort, e.worker.Cwd, e.status(), e.about, e.task}, " "))
 	for word := range strings.FieldsSeq(strings.ToLower(filter)) {
 		if !strings.Contains(all, word) {
 			return false
@@ -599,7 +599,8 @@ func (b *browser) table() table {
 		}
 		t.name = min(24, max(t.name, ansi.StringWidth(e.worker.Name)))
 		t.status = max(t.status, len(e.status()))
-		t.model = min(16, max(t.model, ansi.StringWidth(e.model)))
+		// Room for the effort after a long model's name too.
+		t.model = min(24, max(t.model, ansi.StringWidth(e.model)))
 		t.folder = min(32, max(t.folder, ansi.StringWidth(e.folder)))
 	}
 	// The mark is before them and a margin after.

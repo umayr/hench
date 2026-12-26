@@ -29,6 +29,8 @@ type Result struct {
 	Denied     []string        `json:"denied"`
 	DurationMS int64           `json:"duration_ms,omitempty"`
 	Usage      *acp.Usage      `json:"usage,omitempty"`
+	// The part of the report that may end in a question, when that isn't all of it.
+	Last string `json:"-"`
 }
 
 // Ended says whether the turn is over, however it went.
