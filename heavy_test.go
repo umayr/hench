@@ -55,7 +55,7 @@ func TestWorkersAreToldOfHeavyCommands(t *testing.T) {
 	r := rig.New(t)
 	r.OK("one", "start", "parser")
 	r.OK("", "wait", "parser")
-	rig.Matches(t, r.Read("state/hench/parser/brief-1.md.sent"), `No one is at the keyboard[^\n]+\n\nOthers share this machine\. Put .\S+ heavy. in front`)
+	rig.Matches(t, r.Read("state/hench/parser/brief-1.md.sent"), `No one is at the keyboard[^\n]+\n\nOthers share this machine\. Put .\S+ heavy. in front[^\n]+doesn't go before a command that has a queue of its own`)
 	r.Config("heavy = 0\n")
 	r.OK("one", "start", "alone")
 	r.OK("", "wait", "alone")
