@@ -20,10 +20,11 @@ type description struct {
 	Effort string `json:"effort"`
 	Cwd    string `json:"cwd"`
 	Log    string `json:"log"`
+	of     *worker.Worker
 }
 
 func describe(w *worker.Worker, r worker.Result) description {
-	return description{Name: w.Name, Turn: w.Turn, Result: r, Agent: w.Agent, Model: w.Model, Effort: w.Effort, Cwd: w.Cwd, Log: w.Files(w.Turn).Log}
+	return description{Name: w.Name, Turn: w.Turn, Result: r, Agent: w.Agent, Model: w.Model, Effort: w.Effort, Cwd: w.Cwd, Log: w.Files(w.Turn).Log, of: w}
 }
 
 func status(r worker.Result) error {
@@ -81,7 +82,15 @@ func (c waitCmd) Run(p printer) error {
 		err = p.json(list)
 	default:
 		for _, d := range list {
-			p.printf("%s: %s\n", d.Name, d.Reason)
+			said := d.Reason
+			if d.State == worker.Running {
+				progress, err := tui.ProgressOf(d.of)
+				if err != nil {
+					return err
+				}
+				said += progress.Silence()
+			}
+			p.printf("%s: %s\n", d.Name, said)
 			if d.Question != "" {
 				p.printf("%s\n", d.Question)
 			}

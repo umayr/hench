@@ -60,6 +60,20 @@ func ProgressOf(w *worker.Worker) (Progress, error) {
 	return p, nil
 }
 
+// Silence adds to "still running" how long the worker has been silent and in what,
+// once that's a minute. Until then it's empty.
+func (p Progress) Silence() string {
+	silent := time.Duration(p.QuietMS) * time.Millisecond
+	if silent < time.Minute {
+		return ""
+	}
+	in := "thinking"
+	if p.Now != "" {
+		in = "in " + p.Now
+	}
+	return fmt.Sprintf(", quiet for %s, %s", shortTime(silent), in)
+}
+
 // String is the progress in two or three lines.
 func (p Progress) String() string {
 	ms := func(n int64) string { return shortTime(time.Duration(n) * time.Millisecond) }
