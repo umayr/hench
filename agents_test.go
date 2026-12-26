@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/umayr/hench/internal/agent"
+	"github.com/umayr/hench/internal/cli"
 	"github.com/umayr/hench/internal/rig"
 )
 
@@ -213,4 +214,38 @@ func TestErrorResultIsAFailureThoughClaudeExitsWith0(t *testing.T) {
 	got := r.Run("", "report", "parser")
 	rig.Equal(t, got.Code, 1)
 	rig.Matches(t, got.Err, `parser failed \(broke\); log: \S+/log-1.jsonl`)
+}
+
+func TestClaudeCanBeGivenABudget(t *testing.T) {
+	r := rig.New(t)
+	r.OK("overspend", "start", "parser", "--budget", "15.00")
+	rig.Equal(t, r.Run("", "wait", "parser").Out, "parser: reached its budget of $15\n")
+	// It stays for later turns, until it's changed, and the session goes on.
+	for _, flags := range [][]string{nil, {"--budget", "0.5"}, {"--budget", "0"}, nil} {
+		r.OK("two", append([]string{"resume", "parser"}, flags...)...)
+		r.OK("", "wait", "parser")
+	}
+	var budgets []string
+	for _, call := range r.Calls() {
+		budgets = append(budgets, call.After("--max-budget-usd"))
+	}
+	rig.Same(t, budgets, "15", "15", "0.5", "", "")
+	rig.Equal(t, r.Calls()[1].After("--resume"), r.Calls()[0].After("--session-id"))
+
+	refused := func(want string, args ...string) {
+		t.Helper()
+		got := r.Run("one", args...)
+		rig.Equal(t, got.Code, cli.ExitUsage)
+		rig.Matches(t, got.Err, want)
+	}
+	for _, amount := range []string{"0", "-1", "lots", "NaN", "Inf", "$5"} {
+		refused("budget", "start", "other", "--budget="+amount)
+	}
+	refused("budget", "resume", "parser", "--budget=-1")
+	for _, name := range []string{"pi", "new"} {
+		refused(name+" has no --budget", "start", "other", "--agent", name, "--budget", "5")
+		r.OK("one", "start", name, "--agent", name)
+		r.OK("", "wait", name)
+		refused(name+" has no --budget", "resume", name, "--budget", "0")
+	}
 }

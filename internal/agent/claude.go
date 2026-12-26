@@ -56,6 +56,9 @@ func (c claudeAgent) args(w *worker.Worker, fresh bool) ([]string, error) {
 	if w.Schema != nil {
 		args = append(args, "--json-schema", string(w.Schema))
 	}
+	if w.Budget != "" {
+		args = append(args, "--max-budget-usd", w.Budget)
+	}
 	if w.Light {
 		light, err := claudeLight()
 		if err != nil {
@@ -181,7 +184,11 @@ func (c claudeAgent) run(ctx context.Context, t *turn) worker.Result {
 		}
 	}
 	reader := &ClaudeReader{Emit: t.emit}
-	return reader.outcome(t.stream(ctx, cmd, syscall.SIGINT, reader.Read), t.Schema != nil)
+	r := reader.outcome(t.stream(ctx, cmd, syscall.SIGINT, reader.Read), t.Schema != nil)
+	if last := len(reader.results) - 1; last >= 0 && reader.results[last].Subtype == "error_max_budget_usd" {
+		r.Reason = "reached its budget of $" + t.Budget
+	}
+	return r
 }
 
 // ClaudeReader turns Claude's stream-json into ACP updates.

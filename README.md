@@ -57,7 +57,9 @@ This is a personal project, shared as it is. Issues and pull requests are welcom
 
 A worker that can't go on without an answer ends its turn with a line that starts with `QUESTION:`. `hench wait` prints the question and exits with 3, and `hench resume` answers it. Each worker is told this with its first brief, except those with a `--schema`.
 
-`--limit 1h` stops a turn that takes longer, so that a stuck worker doesn't go on using your quota. Such a turn has failed, and can be resumed. `hench resume` can also change the limit, `--model` and `--effort` for the turns from then on.
+`--limit 1h` stops a turn that takes longer, so that a stuck worker doesn't go on using your quota. Such a turn has failed, and can be resumed. `hench resume` can also change the limit, `--budget`, `--model` and `--effort` for the turns from then on.
+
+`--budget 15` fails a Claude turn once it has spent 15 dollars, and it can be resumed. `hench resume --budget 0` removes it. The amount is at API list prices, which a subscription doesn't pay, and Claude checks it between requests, so a turn can go a little over. Other agents have no such limit.
 
 `hench heavy go test ./...` runs a command once fewer than two such commands run (`heavy` in the settings), counting every session and worker, and at low priority. Each worker is told, with its first brief, to put it in front of builds and tests: several that test at once can bring a machine to its knees. It doesn't go before a command with a queue of its own, such as one that runs on another machine.
 

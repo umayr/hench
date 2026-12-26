@@ -88,6 +88,11 @@ func fakeClaude() {
 		child.Stdout = os.Stdout
 		_ = child.Start()
 		end(false, nil)
+	case "overspend":
+		say(Said(Object{"type": "text", "text": "Starting."}))
+		say(Object{"type": "result", "subtype": "error_max_budget_usd", "is_error": true, "terminal_reason": "budget_exhausted",
+			"errors": []string{"Reached maximum budget ($15)"}})
+		os.Exit(1)
 	case "noise":
 		fmt.Fprintln(os.Stderr, "a warning")
 		end(false, nil)

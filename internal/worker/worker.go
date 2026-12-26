@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -32,7 +34,8 @@ type Worker struct {
 	Schema  json.RawMessage `json:"schema,omitempty"`
 	Session string          `json:"session"`
 	Turn    int             `json:"turn"`
-	Limit   string          `json:"limit,omitempty"` // How long a turn may take.
+	Limit   string          `json:"limit,omitempty"`  // How long a turn may take.
+	Budget  string          `json:"budget,omitempty"` // What a turn may spend, in US dollars.
 	// The folder and branch hench made for it, with --worktree.
 	Worktree string `json:"worktree,omitempty"`
 	Branch   string `json:"branch,omitempty"`
@@ -154,6 +157,19 @@ func (w *Worker) Interrupt() (Result, error) {
 		}
 	}
 	return Result{}, fmt.Errorf("%s didn't stop", w.Name)
+}
+
+// SetBudget is what each turn from now on may spend, in US dollars. 0 is no limit.
+func (w *Worker) SetBudget(budget string) error {
+	allowed, err := strconv.ParseFloat(budget, 64)
+	if err != nil || !(allowed >= 0) || math.IsInf(allowed, 1) {
+		return fmt.Errorf("%q is not an amount in US dollars, such as 5 or 0.5", budget)
+	}
+	w.Budget = strconv.FormatFloat(allowed, 'f', -1, 64)
+	if allowed == 0 {
+		w.Budget = ""
+	}
+	return nil
 }
 
 // SetLimit is how long each turn from now on may take. 0 is no limit.
