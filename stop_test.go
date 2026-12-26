@@ -182,10 +182,21 @@ printf '%s\n' '{"type":"result","subtype":"success","result":"half done\nQUESTIO
 echo up >&2
 while :; do sleep 0.1; done
 `)
-	r.OK("one", "start", "parser", "--limit", "3s")
-	got := r.Run("", "wait", "parser", "--for", "20s", "--json")
+	// The limit counts from the turn's start, and on a busy machine the agent may take
+	// longer than that to get going. Such a try shows nothing, so the next gets longer.
+	var got rig.Ran
+	var limit string
+	for seconds := 3; ; seconds *= 2 {
+		limit = fmt.Sprintf("%ds", seconds)
+		r.OK("one", "start", "parser", "--limit", limit)
+		got = r.Run("", "wait", "parser", "--for", "40s", "--json")
+		if strings.Contains(r.Read("state/hench/parser/errors-1.txt"), "up\n") || seconds >= 24 {
+			break
+		}
+		r.OK("", "rm", "parser")
+	}
 	rig.Equal(t, got.Code, cli.ExitFailed)
-	rig.Matches(t, got.Out, `"ok":false,"state":"failed","reason":"reached its limit of 3s"`)
+	rig.Matches(t, got.Out, `"ok":false,"state":"failed","reason":"reached its limit of `+limit+`"`)
 	rig.Equal(t, strings.Contains(got.Out, `"question"`), false)
 	rig.Matches(t, r.Run("", "report", "parser").Out, "^half done")
 
